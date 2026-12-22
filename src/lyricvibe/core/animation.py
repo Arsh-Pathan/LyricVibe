@@ -467,6 +467,11 @@ class AnimationEngine:
         # Outgoing line transition (anti-overlap lifted exit)
         self.prev_text = ""
         self.prev_exit_perf = 0.0
+        self.prev_highlight_word_idx = -1
+        self.prev_underline_active = False
+        self.prev_focal_word_idx = -1
+        self.prev_underline_stroke = None
+        self.prev_underline_progress = 0.0
         self.transition_dur = 0.24
 
         # Word reveal tracking
@@ -517,6 +522,11 @@ class AnimationEngine:
         if self.curr_text:
             self.prev_text = self.curr_text
             self.prev_exit_perf = now_perf
+            self.prev_highlight_word_idx = self.highlight_word_idx
+            self.prev_underline_active = self.underline_active
+            self.prev_focal_word_idx = self.focal_word_idx
+            self.prev_underline_stroke = self.underline_stroke
+            self.prev_underline_progress = self.underline_progress
 
         self.curr_text = new_text
         self.curr_start_perf = now_perf - max(0.0, lead_sec)
@@ -600,6 +610,11 @@ class AnimationEngine:
         if self.curr_text:
             self.prev_text = self.curr_text
             self.prev_exit_perf = time.perf_counter()
+            self.prev_highlight_word_idx = self.highlight_word_idx
+            self.prev_underline_active = self.underline_active
+            self.prev_focal_word_idx = self.focal_word_idx
+            self.prev_underline_stroke = self.underline_stroke
+            self.prev_underline_progress = self.underline_progress
             self.curr_text = ""
             self.word_starts = []
             self.word_ends = []
@@ -613,16 +628,16 @@ class AnimationEngine:
         """
         Tightly locks animation timing to audio playback position.
         Eliminates drift and phase lag while maintaining butter-smooth 165 FPS interpolation.
-        If a large seek or scrubbing jump is detected (> 0.15s), snaps immediately.
+        If a large seek or scrubbing jump is detected (> 0.12s), snaps immediately.
         """
         audio_elapsed_sec = max(0.0, audio_elapsed_sec)
         now_perf = time.perf_counter()
         expected_start = now_perf - audio_elapsed_sec
         drift = expected_start - self.curr_start_perf
-        if abs(drift) > 0.15:
+        if abs(drift) > 0.12:
             self.curr_start_perf = expected_start
-        elif abs(drift) > 0.015:
-            self.curr_start_perf += drift * 0.40
+        elif abs(drift) > 0.01:
+            self.curr_start_perf += drift * 0.35
 
     def update(self) -> dict:
         now_perf = time.perf_counter()
@@ -1007,20 +1022,27 @@ class AnimationEngine:
         # ── Anti-Overlap Outgoing Line (Smooth, continuous upward lift starting at 0px) ──
         prev_data = None
         if self.prev_text:
-            elapsed_out = now_perf - self.prev_exit_perf
-            exit_dur = 0.18  # Smooth clean lift & fade out
+            elapsed_out = max(0.0, now_perf - self.prev_exit_perf)
+            exit_dur = 0.22  # Smooth clean lift & fade out
             t_out = min(elapsed_out / exit_dur, 1.0)
             if t_out < 1.0:
                 # Easing curve for upward lift: starts strictly at 0.0 (ZERO jump!)
                 lift_curve = math.pow(t_out, 1.3)
-                out_fade = 1.0 - math.pow(t_out, 1.6)
+                out_fade = 1.0 - math.pow(t_out, 1.5)
+                # Blur ramps smoothly from 0.0 during exit (no frame-1 jump)
+                smooth_blur_dy = -3.0 * math.sin(t_out * math.pi)
                 prev_data = {
                     "text": self.prev_text,
                     "alpha": max(0.0, out_fade),
                     "offset_y": -lift_curve
                     * 22.0,  # Continuous glide from 0.0px to -22.0px
-                    "blur_dy": -4.0 * (1.0 - t_out),
+                    "blur_dy": smooth_blur_dy,
                     "scale": 1.0 - t_out * 0.02,
+                    "highlight_word_idx": self.prev_highlight_word_idx,
+                    "underline_active": self.prev_underline_active,
+                    "focal_word_idx": self.prev_focal_word_idx,
+                    "underline_stroke": self.prev_underline_stroke,
+                    "underline_progress": self.prev_underline_progress,
                 }
             else:
                 self.prev_text = ""

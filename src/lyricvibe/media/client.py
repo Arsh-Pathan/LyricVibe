@@ -220,20 +220,33 @@ class SpotifyClient:
                                 name=f"LyricVibe-Art-{cache_key[:20]}",
                             ).start()
 
-                        state = PlaybackState(
-                            is_playing=is_playing,
-                            track_name=track,
-                            artist_name=artist,
-                            album_name=album,
-                            album_art_url=art_url,
-                            progress_sec=position,
-                            duration_sec=duration,
-                            track_id=track_id,
-                            updated_at=updated_at,
-                            local_received_at=time.monotonic(),
-                        )
-
+                        now_mono = time.monotonic()
                         with self._lock:
+                            prev_state = self._state
+                            smoothed_pos = position
+                            if (
+                                prev_state is not None
+                                and prev_state.track_id == track_id
+                                and prev_state.is_playing
+                                and is_playing
+                            ):
+                                predicted_pos = self.estimate_progress(prev_state)
+                                raw_delta = position - predicted_pos
+                                if abs(raw_delta) < 0.08:
+                                    smoothed_pos = predicted_pos + raw_delta * 0.25
+
+                            state = PlaybackState(
+                                is_playing=is_playing,
+                                track_name=track,
+                                artist_name=artist,
+                                album_name=album,
+                                album_art_url=art_url,
+                                progress_sec=max(0.0, smoothed_pos),
+                                duration_sec=duration,
+                                track_id=track_id,
+                                updated_at=updated_at,
+                                local_received_at=now_mono,
+                            )
                             self._state = state
 
                     except (

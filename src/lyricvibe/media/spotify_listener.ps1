@@ -5,7 +5,7 @@ function Await($asyncOp, $type) {
     if (-not $asyncOp) { return $null }
     $asTask = $asTaskGeneric.MakeGenericMethod($type)
     $netTask = $asTask.Invoke($null, @($asyncOp))
-    $netTask.Wait(1200) | Out-Null
+    $netTask.Wait(400) | Out-Null
     if ($netTask.IsCompleted) { return $netTask.Result }
     return $null
 }
@@ -20,12 +20,14 @@ $epoch = [DateTimeOffset]::new(1970, 1, 1, 0, 0, 0, [TimeSpan]::Zero)
 $lastTitle = ""
 $lastArtist = ""
 $lastAlbum = ""
+$lastSessionId = ""
+$lastTimelineUpdate = $null
 
 $loopCount = 0
 
 while ($true) {
     $loopCount++
-    if ($loopCount -ge 1200) {
+    if ($loopCount -ge 3000) {
         $loopCount = 0
         [GC]::Collect(1)
     }
@@ -59,22 +61,36 @@ while ($true) {
         }
 
         if ($spotifySession) {
-            $mediaOp = $spotifySession.TryGetMediaPropertiesAsync()
-            $media = Await $mediaOp ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
             $playbackInfo = $spotifySession.GetPlaybackInfo()
             $timeline = $spotifySession.GetTimelineProperties()
+            $sessionId = $spotifySession.SourceAppUserModelId
+            $tlUpdated = if ($timeline) { $timeline.LastUpdatedTime } else { $null }
 
-            $isPlaying = ($playbackInfo -and $playbackInfo.PlaybackStatus -eq [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus]::Playing)
-            
-            if ($media -and $media.Title) {
-                $lastTitle = $media.Title
-                $lastArtist = $media.Artist
-                $lastAlbum = $media.AlbumTitle
+            $needsMediaRefresh = (
+                (-not $lastTitle) -or
+                ($sessionId -ne $lastSessionId) -or
+                ($tlUpdated -ne $lastTimelineUpdate) -or
+                (($loopCount % 10) -eq 0)
+            )
+
+            $media = $null
+            if ($needsMediaRefresh) {
+                $mediaOp = $spotifySession.TryGetMediaPropertiesAsync()
+                $media = Await $mediaOp ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
+                $lastSessionId = $sessionId
+                $lastTimelineUpdate = $tlUpdated
+                if ($media -and $media.Title) {
+                    $lastTitle = $media.Title
+                    $lastArtist = $media.Artist
+                    $lastAlbum = $media.AlbumTitle
+                }
             }
 
-            $currentTrack = if ($media -and $media.Title) { $media.Title } elseif ($isPlaying -and $lastTitle) { $lastTitle } else { "" }
-            $currentArtist = if ($media -and $media.Artist) { $media.Artist } elseif ($isPlaying -and $lastArtist) { $lastArtist } else { "" }
-            $currentAlbum = if ($media -and $media.AlbumTitle) { $media.AlbumTitle } elseif ($isPlaying -and $lastAlbum) { $lastAlbum } else { "" }
+            $isPlaying = ($playbackInfo -and $playbackInfo.PlaybackStatus -eq [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus]::Playing)
+
+            $currentTrack = if ($media -and $media.Title) { $media.Title } elseif ($lastTitle) { $lastTitle } else { "" }
+            $currentArtist = if ($media -and $media.Artist) { $media.Artist } elseif ($lastArtist) { $lastArtist } else { "" }
+            $currentAlbum = if ($media -and $media.AlbumTitle) { $media.AlbumTitle } elseif ($lastAlbum) { $lastAlbum } else { "" }
 
             $pos = 0.0
             $updatedEpoch = 0.0
@@ -116,12 +132,16 @@ while ($true) {
             $lastTitle = ""
             $lastArtist = ""
             $lastAlbum = ""
+            $lastSessionId = ""
+            $lastTimelineUpdate = $null
             [Console]::WriteLine('{"is_playing":false,"track":"","artist":"","album":"","position":0,"updated_at":0,"duration":0}')
         }
     } catch {
         $manager = $null
         $spotifySession = $null
+        $lastSessionId = ""
+        $lastTimelineUpdate = $null
         [Console]::WriteLine('{"is_playing":false,"track":"","artist":"","album":"","position":0,"updated_at":0,"duration":0}')
     }
-    Start-Sleep -Milliseconds 250
+    Start-Sleep -Milliseconds 100
 }

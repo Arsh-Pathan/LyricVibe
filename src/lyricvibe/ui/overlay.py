@@ -137,6 +137,7 @@ class FloatingLyricsWidget(QWidget):
         self.is_dragging = False
         self.drag_position = QPoint()
         self._registered_hotkeys = [801, 802, 803, 804, 805, 806]
+        self._last_frame_empty = True
 
         # Physics & Animation Engine (72+ animations, butter-smooth 165Hz)
         self.engine = AnimationEngine()
@@ -177,11 +178,11 @@ class FloatingLyricsWidget(QWidget):
             except (AttributeError, TypeError):
                 pass
 
-        # 165 Hz Render Timer
+        # 165 Hz Render Timer (syncs line timing at frame rate & avoids idle DWM churn)
         fps = int(self.settings.get("target_fps", 165))
         interval_ms = max(4, int(1000.0 / fps))
         self.render_timer = QTimer(self)
-        self.render_timer.timeout.connect(self.update)
+        self.render_timer.timeout.connect(self._on_render_tick)
         self.render_timer.start(interval_ms)
 
         # Spotify Playback Poll Timer (every 250ms)
@@ -303,6 +304,16 @@ class FloatingLyricsWidget(QWidget):
         self.settings_dialog.raise_()
         self.settings_dialog.activateWindow()
 
+    def _on_render_tick(self):
+        """Frame-rate tick: keeps line transitions frame-accurate and skips redundant empty repaints."""
+        if not self.isVisible():
+            return
+        if self.playback and self.playback.is_playing and self.lyrics:
+            self._check_line_update(self.playback)
+        has_content = bool(self.engine.curr_text or self.engine.prev_text)
+        if has_content or not self._last_frame_empty:
+            self.update()
+
     # ── Paint Engine (165 FPS Hardware Accelerated, Butter Smooth) ──
     def paintEvent(self, event):
         data = self.engine.update()
@@ -310,7 +321,14 @@ class FloatingLyricsWidget(QWidget):
         prev_data = data.get("prev")
 
         if not curr_text and not prev_data:
+            painter = QPainter(self)
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)
+            painter.fillRect(self.rect(), Qt.GlobalColor.transparent)
+            painter.end()
+            self._last_frame_empty = True
             return
+
+        self._last_frame_empty = False
 
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -329,10 +347,9 @@ class FloatingLyricsWidget(QWidget):
         # ── 1. Outgoing Line (Lifted UP to prevent overlap with incoming text) ──
         if prev_data and prev_data["alpha"] > 0.02:
             p_text = prev_data["text"]
-            p_alpha = int(prev_data["alpha"] * 255)
+            p_alpha = max(0, min(255, int(prev_data["alpha"] * 255)))
             p_font, p_metrics = self._fit_font(p_text, avail_w, base_size, font_family)
             painter.setFont(p_font)
-            painter.setPen(QColor(255, 255, 255, p_alpha))
 
             painter.save()
             # Smooth upward lift starting strictly at 0.0 (zero teleportation or offset jump)
@@ -348,11 +365,11 @@ class FloatingLyricsWidget(QWidget):
                 self.settings.get("motion_blur_enabled", True)
                 and prev_data.get("blur_dy", 0.0) != 0.0
             ):
-                p_blur_dy = max(-4.0, min(0.0, prev_data["blur_dy"]))
+                p_blur_dy = max(-3.5, min(0.0, prev_data["blur_dy"]))
                 blur_int = float(self.settings.get("motion_blur_intensity", 1.4))
                 for step in range(1, 3):
                     frac = step / 2.0
-                    out_blur_a = int(p_alpha * 0.18 * (1.0 - frac * 0.5))
+                    out_blur_a = int(p_alpha * 0.16 * (1.0 - frac * 0.5))
                     if out_blur_a > 2:
                         painter.save()
                         painter.translate(0.0, -p_blur_dy * frac * blur_int)
@@ -360,7 +377,34 @@ class FloatingLyricsWidget(QWidget):
                         painter.drawText(QPointF(-w / 2.0, p_baseline_y), p_text)
                         painter.restore()
 
-            painter.drawText(QPointF(-w / 2.0, p_baseline_y), p_text)
+            # Preserve text color and active highlight during exit fade-out (no white snap)
+            self._draw_sharp_line_with_highlight(
+                painter,
+                p_metrics,
+                p_text,
+                p_alpha,
+                highlight_enabled,
+                highlight_color,
+                prev_data.get("highlight_word_idx", -1),
+            )
+
+            # Fade out focal underline smoothly alongside exiting line
+            if (
+                self.settings.get("hand_drawn_underline_enabled", True)
+                and prev_data.get("underline_active")
+                and prev_data.get("underline_progress", 0.0) > 0.02
+                and prev_data.get("focal_word_idx", -1) >= 0
+            ):
+                self._draw_focal_underline(
+                    painter,
+                    p_metrics,
+                    p_text,
+                    prev_data["focal_word_idx"],
+                    prev_data["underline_stroke"],
+                    prev_data["underline_progress"],
+                    prev_data["alpha"],
+                )
+
             painter.restore()
 
         # ── 2. Incoming Line ──
@@ -955,7 +999,7 @@ class FloatingLyricsWidget(QWidget):
             GWL_EXSTYLE = -20
             WS_EX_TOPMOST = 0x00000008
             HWND_TOPMOST = wintypes.HWND(-1)
-            SWP_FLAGS = 0x0001 | 0x0002 | 0x0010 | 0x0040  # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_SHOWWINDOW
+            SWP_FLAGS = 0x0001 | 0x0002 | 0x0010  # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
 
             get_long = getattr(user32, "GetWindowLongPtrW", user32.GetWindowLongW)
             set_long = getattr(user32, "SetWindowLongPtrW", user32.SetWindowLongW)
@@ -1228,8 +1272,11 @@ class FloatingLyricsWidget(QWidget):
                     self.update()
                 return
 
-            # Revive active line if currently cleared but still within its display window
-            if not self.engine.curr_text and (gap < 8.0 or line_elapsed <= hold_dur):
+            # Revive active line if currently cleared but clearly still within its display window
+            # (with hysteresis to prevent flicker/re-trigger glitches near the fade-away boundary)
+            if not self.engine.curr_text and (
+                gap < 8.0 or line_elapsed <= hold_dur - 0.5
+            ):
                 raw_text = current_line.text.strip()
                 if raw_text:
                     dur = max(gap, 1.4)

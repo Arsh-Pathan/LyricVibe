@@ -1,5 +1,27 @@
 # Release Notes
 
+## LyricVibe v1.1.1 — Tighter Audio Sync & Fade-Away Rendering Fix
+
+### Key Fixes & Improvements in v1.1.1
+
+- **Tighter Audio Synchronization**:
+  - Increased Windows SMTC listener polling from 4 Hz (250 ms) to 10 Hz (100 ms) for faster response to track changes, seeks, and playback updates.
+  - Cached SMTC media metadata (`TryGetMediaPropertiesAsync`) so it only refreshes on track/session/timeline changes (with a 1-second safety refresh), eliminating variable blocking stalls before position reporting.
+  - Lowered WinRT `Await` timeout from 1200 ms to 400 ms to prevent temporary freezes from lagging lyric timing.
+  - Added gentle micro-jitter smoothing in `SpotifyClient` for small SMTC deltas (`< 80 ms`) while keeping seeks and larger drifts instant.
+  - Synced lyric line transition checks directly into the 165 Hz render tick instead of waiting on a coarse 50 ms timer.
+  - Tightened drift correction thresholds in `AnimationEngine.sync_to_audio` for smoother word-by-word highlight locking.
+
+- **Fade-Away & Idle Rendering Glitch Fixes**:
+  - Explicitly cleared the translucent layered window with `QPainter.CompositionMode_Clear` when no lyric line is active, preventing stale/ghost pixels after a line fades out.
+  - Stopped redundant 165 Hz repaints when the overlay is empty/idle to eliminate unnecessary DWM compositor churn.
+  - Removed `SWP_SHOWWINDOW` from the periodic `_ensure_topmost` `SetWindowPos` call so already-visible layered overlays don't flicker during long holds or fade-outs.
+  - Preserved `text_color`, active word highlight color, and hand-drawn underline during outgoing line fade-outs instead of snapping to flat white on frame 1.
+  - Smoothed outgoing motion blur to ramp from `0.0` instead of jumping to `-4.0` when a line exits.
+  - Added hysteresis (`hold_dur - 0.5s`) before reviving a line cleared during an extended instrumental/outro gap so boundary jitter cannot re-trigger flicker.
+
+---
+
 ## LyricVibe v1.1.0 — Word-Level Sync, Black & White UI, Multi-Artist Matching & Setup Installer
 
 ### Key Features & Improvements in v1.1.0

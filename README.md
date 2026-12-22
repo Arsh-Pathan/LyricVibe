@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?logo=windows&logoColor=white" alt="Windows" />
   <img src="https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white" alt="Python" />
   <img src="https://img.shields.io/badge/Framerate-165Hz%20Fluid-00C853" alt="165Hz" />
-  <img src="https://img.shields.io/badge/Release-v1.1.0-blue" alt="Release" />
+  <img src="https://img.shields.io/badge/Release-v1.1.1-blue" alt="Release" />
   <img src="https://img.shields.io/badge/License-MIT-green" alt="License" />
 </p>
 
@@ -74,13 +74,13 @@
 ## Quick Start
 
 ### Windows Setup Installer (Recommended)
-Download `LyricVibe-Setup-v1.1.0.exe` from [Releases](https://github.com/Arsh-Pathan/LyricVibe/releases) and run the setup wizard:
+Download `LyricVibe-Setup-v1.1.1.exe` from [Releases](https://github.com/Arsh-Pathan/LyricVibe/releases) and run the setup wizard:
 - Creates Start Menu and Desktop shortcuts automatically.
 - Optional startup launch with Windows in the background.
 - Clean uninstallation via Windows Settings (Add or Remove Programs).
 
 ### Standalone Portable Executable
-Download `LyricVibe.exe` or `LyricVibe-v1.1.0-Windows.zip` from [Releases](https://github.com/Arsh-Pathan/LyricVibe/releases).
+Download `LyricVibe.exe` or `LyricVibe-v1.1.1-Windows.zip` from [Releases](https://github.com/Arsh-Pathan/LyricVibe/releases).
 Double-click `LyricVibe.exe` to run. No installation or Python required.
 
 ### One-Click Spotify + Overlay Launcher
@@ -119,7 +119,7 @@ Comprehensive guides and architectural specifications are available in the [`doc
 - [**Animation System & Physics**](docs/ANIMATIONS.md) — Breakdown of all 78+ animations, cubic easing curves, motion blur, and neon palettes.
 - [**Controls & Customization**](docs/CONTROLS.md) — Full hotkey index, mouse gestures, timing calibration, and settings guide.
 - [**Building the Executable**](docs/BUILDING.md) — Packaging into a standalone `.exe` using PyInstaller.
-- [**Release Notes**](docs/RELEASE_NOTES.md) — Complete changelog and version history for v1.1.0 and v1.0.0.
+- [**Release Notes**](docs/RELEASE_NOTES.md) — Complete changelog and version history for v1.1.1, v1.1.0, and v1.0.0.
 
 ---
 

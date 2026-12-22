@@ -2,7 +2,7 @@
 ; Professional Windows Installer Builder
 
 #define MyAppName "LyricVibe"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.1.1"
 #define MyAppPublisher "Arsh Pathan"
 #define MyAppURL "https://github.com/Arsh-Pathan/LyricVibe"
 #define MyAppExeName "LyricVibe.exe"
