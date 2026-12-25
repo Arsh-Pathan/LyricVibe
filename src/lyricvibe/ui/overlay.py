@@ -53,7 +53,12 @@ from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 try:
     import lyricvibe.utils.settings as settings_manager
-    from lyricvibe.core.animation import FADE_ANIMS, PER_CHAR_ANIMS, AnimationEngine
+    from lyricvibe.core.animation import (
+        FADE_ANIMS,
+        PER_CHAR_ANIMS,
+        AnimationEngine,
+        compute_word_timeline,
+    )
     from lyricvibe.core.paths import get_asset_path
     from lyricvibe.lyrics.fetcher import LyricLine, get_lyrics
     from lyricvibe.media.client import PlaybackState, SpotifyClient
@@ -61,7 +66,12 @@ try:
     from lyricvibe.utils.settings import BRIGHT_HIGHLIGHT_HEX_LIST, ensure_bright_hex
 except ImportError:
     import settings_manager
-    from animation_engine import FADE_ANIMS, PER_CHAR_ANIMS, AnimationEngine
+    from animation_engine import (
+        FADE_ANIMS,
+        PER_CHAR_ANIMS,
+        AnimationEngine,
+        compute_word_timeline,
+    )
     from lyrics_fetcher import LyricLine, get_lyrics
     from settings_manager import BRIGHT_HIGHLIGHT_HEX_LIST, ensure_bright_hex
     from settings_window import SettingsDialog
@@ -121,6 +131,10 @@ class FloatingLyricsWidget(QWidget):
         self._current_fetch_id: int = 0
         self._font_cache: dict[tuple, tuple[QFont, QFontMetrics]] = {}
         self._word_span_cache: dict[str, list[tuple[str, int, int]]] = {}
+        self._char_x_cache: dict[tuple, list[float]] = {}
+        self._cleared_line_index: int = -1
+        self._current_line_hold_dur: float = 0.0
+        self._idle_ticks: int = 0
 
         # Thread-safe Signal Bridge
         self.signals = AppSignals()
@@ -159,7 +173,7 @@ class FloatingLyricsWidget(QWidget):
         screen = QApplication.primaryScreen()
         screen_geo = screen.availableGeometry() if screen else self.screen().geometry()
         self.window_w = screen_geo.width()
-        self.window_h = 180
+        self.window_h = 240
         self.window_x = screen_geo.x()
         self.window_y = self.settings.get("overlay_y", 55)
         self.setGeometry(self.window_x, self.window_y, self.window_w, self.window_h)
@@ -185,10 +199,10 @@ class FloatingLyricsWidget(QWidget):
         self.render_timer.timeout.connect(self._on_render_tick)
         self.render_timer.start(interval_ms)
 
-        # Spotify Playback Poll Timer (every 250ms)
+        # Spotify Playback Poll Timer (every 80ms for responsive track/pause/seek handling)
         self.poll_timer = QTimer(self)
         self.poll_timer.timeout.connect(self._poll_spotify)
-        self.poll_timer.start(250)
+        self.poll_timer.start(80)
 
         # Smooth position check (every 50ms)
         self.smooth_timer = QTimer(self)
@@ -277,6 +291,7 @@ class FloatingLyricsWidget(QWidget):
             self.settings.update(new_settings)
             self._font_cache.clear()
             self._word_span_cache.clear()
+            self._char_x_cache.clear()
 
             # Update FPS
             fps = int(self.settings.get("target_fps", 165))
@@ -305,9 +320,16 @@ class FloatingLyricsWidget(QWidget):
         self.settings_dialog.activateWindow()
 
     def _on_render_tick(self):
-        """Frame-rate tick: keeps line transitions frame-accurate and skips redundant empty repaints."""
+        """Frame-rate tick: pulls fresh SMTC state, syncs line transitions, and skips idle repaints."""
         if not self.isVisible():
             return
+        latest = self.spotify.get_playback()
+        if (
+            latest is not None
+            and latest.is_playing
+            and latest.track_id == self.current_track_id
+        ):
+            self.playback = latest
         if self.playback and self.playback.is_playing and self.lyrics:
             self._check_line_update(self.playback)
         has_content = bool(self.engine.curr_text or self.engine.prev_text)
@@ -319,8 +341,10 @@ class FloatingLyricsWidget(QWidget):
         data = self.engine.update()
         curr_text = data.get("curr_text", "")
         prev_data = data.get("prev")
+        curr_visible = bool(curr_text and data.get("curr_alpha", 0.0) > 0.01)
+        prev_visible = bool(prev_data and prev_data.get("alpha", 0.0) > 0.01)
 
-        if not curr_text and not prev_data:
+        if not curr_visible and not prev_visible:
             painter = QPainter(self)
             painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)
             painter.fillRect(self.rect(), Qt.GlobalColor.transparent)
@@ -344,8 +368,16 @@ class FloatingLyricsWidget(QWidget):
         highlight_color = self._get_highlight_color()
         highlight_idx = data.get("highlight_word_idx", -1)
 
+        tc = self.settings.get("text_color", "#FFFFFF")
+        try:
+            base_qcolor = QColor(tc)
+            if not base_qcolor.isValid():
+                base_qcolor = QColor(255, 255, 255)
+        except (ValueError, TypeError, AttributeError):
+            base_qcolor = QColor(255, 255, 255)
+
         # ── 1. Outgoing Line (Lifted UP to prevent overlap with incoming text) ──
-        if prev_data and prev_data["alpha"] > 0.02:
+        if prev_visible and prev_data:
             p_text = prev_data["text"]
             p_alpha = max(0, min(255, int(prev_data["alpha"] * 255)))
             p_font, p_metrics = self._fit_font(p_text, avail_w, base_size, font_family)
@@ -370,10 +402,17 @@ class FloatingLyricsWidget(QWidget):
                 for step in range(1, 3):
                     frac = step / 2.0
                     out_blur_a = int(p_alpha * 0.16 * (1.0 - frac * 0.5))
-                    if out_blur_a > 2:
+                    if out_blur_a > 3:
                         painter.save()
                         painter.translate(0.0, -p_blur_dy * frac * blur_int)
-                        painter.setPen(QColor(255, 255, 255, out_blur_a))
+                        painter.setPen(
+                            QColor(
+                                base_qcolor.red(),
+                                base_qcolor.green(),
+                                base_qcolor.blue(),
+                                out_blur_a,
+                            )
+                        )
                         painter.drawText(QPointF(-w / 2.0, p_baseline_y), p_text)
                         painter.restore()
 
@@ -408,12 +447,15 @@ class FloatingLyricsWidget(QWidget):
             painter.restore()
 
         # ── 2. Incoming Line ──
-        if curr_text and data["curr_alpha"] > 0.02:
-            in_alpha = int(data["curr_alpha"] * 255)
+        if curr_visible:
+            in_alpha = max(0, min(255, int(data["curr_alpha"] * 255)))
             in_font, in_metrics = self._fit_font(
                 curr_text, avail_w, base_size, font_family
             )
             painter.setFont(in_font)
+
+            total_in_w = in_metrics.horizontalAdvance(curr_text)
+            in_base_y = (in_metrics.ascent() - in_metrics.descent()) / 2.0
 
             # ── Directional Motion Blur Shutter (Subtle optical softness on physical motion) ──
             anim_type = data.get("anim_type", "")
@@ -425,8 +467,6 @@ class FloatingLyricsWidget(QWidget):
 
             # Never blur pure fade transitions; only blur genuine physical entrance motion
             if blur_enabled and blur_dist > 0.4 and anim_type not in FADE_ANIMS:
-                total_in_w = in_metrics.horizontalAdvance(curr_text)
-                in_base_y = (in_metrics.ascent() - in_metrics.descent()) / 2.0
                 clamped_dx = max(-3.5, min(3.5, blur_dx))
                 clamped_dy = max(-3.5, min(3.5, blur_dy))
                 for step in range(1, 3):
@@ -446,7 +486,14 @@ class FloatingLyricsWidget(QWidget):
                             painter.rotate(data["rotation"])
                         if data["curr_scale"] != 1.0:
                             painter.scale(data["curr_scale"], data["curr_scale"])
-                        painter.setPen(QColor(255, 255, 255, step_a))
+                        painter.setPen(
+                            QColor(
+                                base_qcolor.red(),
+                                base_qcolor.green(),
+                                base_qcolor.blue(),
+                                step_a,
+                            )
+                        )
                         painter.drawText(
                             QPointF(-total_in_w / 2.0, in_base_y), curr_text
                         )
@@ -466,27 +513,47 @@ class FloatingLyricsWidget(QWidget):
             if data["curr_scale"] != 1.0:
                 painter.scale(data["curr_scale"], data["curr_scale"])
 
-            anim_type = data.get("anim_type", "")
+            # ── RGB Chromatic Aberration Split Pass ──
+            chroma = float(data.get("chroma", 0.0))
+            if chroma > 0.15:
+                c_alpha = max(0, min(140, int(in_alpha * 0.42)))
+                if c_alpha > 4:
+                    painter.setPen(QColor(0, 240, 255, c_alpha))
+                    painter.drawText(
+                        QPointF(-total_in_w / 2.0 - chroma, in_base_y), curr_text
+                    )
+                    painter.setPen(QColor(255, 48, 112, c_alpha))
+                    painter.drawText(
+                        QPointF(-total_in_w / 2.0 + chroma, in_base_y), curr_text
+                    )
 
-            # ── Per-Character Rendering (Only when per-char active) ──
-            if (
+            # ── Per-Character Rendering (active for motion, rotation, scale, OR alpha stagger) ──
+            char_alphas = data.get("char_alphas")
+            char_scales = data.get("char_scales", [])
+            char_offsets_x = data.get("char_offsets_x", [])
+            char_offsets_y = data.get("char_offsets_y", [])
+            char_rotations = data.get("char_rotations", [])
+            needs_per_char = (
                 anim_type in PER_CHAR_ANIMS
-                and data.get("char_alphas")
+                and bool(char_alphas)
                 and (
-                    any(oy != 0.0 for oy in data.get("char_offsets_y", []))
-                    or any(ox != 0.0 for ox in data.get("char_offsets_x", []))
-                    or any(rot != 0.0 for rot in data.get("char_rotations", []))
+                    any(oy != 0.0 for oy in char_offsets_y)
+                    or any(ox != 0.0 for ox in char_offsets_x)
+                    or any(rot != 0.0 for rot in char_rotations)
+                    or any(ca < 0.99 for ca in char_alphas)
+                    or any(abs(cs - 1.0) > 0.005 for cs in char_scales)
                 )
-            ):
+            )
+            if needs_per_char:
                 self._draw_per_char(
                     painter,
                     in_metrics,
                     curr_text,
-                    data["char_offsets_x"],
-                    data["char_offsets_y"],
-                    data["char_alphas"],
-                    data["char_scales"],
-                    data.get("char_rotations"),
+                    char_offsets_x,
+                    char_offsets_y,
+                    char_alphas,
+                    char_scales,
+                    char_rotations,
                     in_alpha,
                     highlight_enabled,
                     highlight_color,
@@ -522,6 +589,8 @@ class FloatingLyricsWidget(QWidget):
                 )
 
             painter.restore()
+
+        painter.end()
 
     def _fit_font(
         self, text: str, max_w: float, base_size: int, family: str
@@ -666,10 +735,18 @@ class FloatingLyricsWidget(QWidget):
         hl_color: QColor,
         hl_word_idx: int,
     ):
-        """Renders individual characters with O(N) kerning and 2D physics rotation."""
+        """Renders individual characters with exact kerned positions, text_color, and 2D physics."""
         total_w = metrics.horizontalAdvance(text)
         start_x = -total_w / 2.0
         baseline_y = (metrics.ascent() - metrics.descent()) / 2.0
+
+        tc = self.settings.get("text_color", "#FFFFFF")
+        try:
+            base_qcolor = QColor(tc)
+            if not base_qcolor.isValid():
+                base_qcolor = QColor(255, 255, 255)
+        except (ValueError, TypeError, AttributeError):
+            base_qcolor = QColor(255, 255, 255)
 
         words = self._get_word_spans(text)
         hl_start = -1
@@ -678,9 +755,16 @@ class FloatingLyricsWidget(QWidget):
             hl_start = words[hl_word_idx][1]
             hl_end = words[hl_word_idx][2]
 
-        char_x_starts = [start_x]
-        for ch in text[:-1]:
-            char_x_starts.append(char_x_starts[-1] + metrics.horizontalAdvance(ch))
+        # Exact kerned positions so settling into full-line rendering has zero horizontal snap
+        cache_key = (text, int(total_w * 10), metrics.height())
+        char_x_starts = self._char_x_cache.get(cache_key)
+        if char_x_starts is None:
+            char_x_starts = [
+                start_x + metrics.horizontalAdvance(text[:i]) for i in range(len(text))
+            ]
+            if len(self._char_x_cache) > 100:
+                self._char_x_cache.clear()
+            self._char_x_cache[cache_key] = char_x_starts
 
         for i, ch in enumerate(text):
             ch_w = metrics.horizontalAdvance(ch)
@@ -692,12 +776,22 @@ class FloatingLyricsWidget(QWidget):
             rot = char_rotations[i] if (char_rotations and i < len(char_rotations)) else 0.0
             final_a = max(0, min(255, int(master_alpha * ca)))
 
+            if final_a <= 1:
+                continue
+
             if hl_start <= i < hl_end:
                 painter.setPen(
                     QColor(hl_color.red(), hl_color.green(), hl_color.blue(), final_a)
                 )
             else:
-                painter.setPen(QColor(255, 255, 255, final_a))
+                painter.setPen(
+                    QColor(
+                        base_qcolor.red(),
+                        base_qcolor.green(),
+                        base_qcolor.blue(),
+                        final_a,
+                    )
+                )
 
             if cs != 1.0 or rot != 0.0:
                 painter.save()
@@ -882,6 +976,7 @@ class FloatingLyricsWidget(QWidget):
                 pass
             self.setGeometry(self.window_x, self.window_y, self.window_w, self.window_h)
             self._font_cache.clear()
+            self._char_x_cache.clear()
             self.update()
 
     def _adjust_sync_offset(self, delta: float):
@@ -1126,9 +1221,11 @@ class FloatingLyricsWidget(QWidget):
             state = self.spotify.get_playback()
 
             if state is None or not state.track_name or not state.is_playing:
+                self._idle_ticks += 1
                 if (
                     self.settings.get("auto_hide_idle", True)
                     and not self.is_hidden_by_idle
+                    and self._idle_ticks >= 3
                 ):
                     self.hide()
                     self.is_hidden_by_idle = True
@@ -1142,6 +1239,7 @@ class FloatingLyricsWidget(QWidget):
                 self.playback = None
                 return
 
+            self._idle_ticks = 0
             if self.is_hidden_by_idle:
                 self.show()
                 self.is_hidden_by_idle = False
@@ -1153,6 +1251,8 @@ class FloatingLyricsWidget(QWidget):
                 self.current_track_id = state.track_id
                 self.lyrics = None  # Crucial: Immediately clear old song lyrics!
                 self.current_line_index = -1
+                self._cleared_line_index = -1
+                self._current_line_hold_dur = 0.0
                 self.current_line_text = ""
                 self.engine.clear_line()
                 self._pick_next_song_color(state.track_id)
@@ -1179,7 +1279,7 @@ class FloatingLyricsWidget(QWidget):
                 return
 
             self._topmost_tick = getattr(self, "_topmost_tick", 0) + 1
-            if self._topmost_tick % 4 == 0:
+            if self._topmost_tick % 12 == 0:
                 self._ensure_topmost()
             self._check_line_update(state)
         except (
@@ -1198,6 +1298,23 @@ class FloatingLyricsWidget(QWidget):
         if self.playback and self.playback.is_playing and self.lyrics:
             self._check_line_update(self.playback)
 
+    def _compute_line_hold_dur(self, line: LyricLine, gap: float) -> float:
+        """Pure, stable hold duration calculation (never depends on mutable engine state)."""
+        word_times = getattr(line, "word_times", None)
+        word_durations = getattr(line, "word_durations", None)
+        if word_times:
+            last_dur = (
+                word_durations[-1]
+                if (word_durations and len(word_durations) >= len(word_times))
+                else 0.45
+            )
+            vocal_end = max(0.0, (word_times[-1] - line.time_sec) + last_dur)
+        else:
+            words = line.text.strip().split()
+            _, ends = compute_word_timeline(words, max(gap, 1.4))
+            vocal_end = ends[-1] if ends else 3.5
+        return min(gap * 0.75, max(vocal_end + 3.0, 4.0))
+
     def _check_line_update(self, state: PlaybackState):
         if not self.lyrics or state.track_id != self.current_track_id:
             return
@@ -1215,10 +1332,12 @@ class FloatingLyricsWidget(QWidget):
 
         if line_idx != self.current_line_index:
             self.current_line_index = line_idx
+            self._cleared_line_index = -1
             if 0 <= line_idx < len(self.lyrics):
                 raw_text = self.lyrics[line_idx].text.strip()
                 if not raw_text:
                     self.current_line_text = ""
+                    self._current_line_hold_dur = 0.0
                     self.engine.clear_line()
                 else:
                     next_time = (
@@ -1226,10 +1345,14 @@ class FloatingLyricsWidget(QWidget):
                         if (line_idx + 1 < len(self.lyrics))
                         else state.duration_sec
                     )
-                    dur = max(next_time - self.lyrics[line_idx].time_sec, 1.4)
+                    gap = next_time - self.lyrics[line_idx].time_sec
+                    dur = max(gap, 1.4)
                     lead = max(0.0, adjusted - self.lyrics[line_idx].time_sec)
 
                     current_line = self.lyrics[line_idx]
+                    self._current_line_hold_dur = self._compute_line_hold_dur(
+                        current_line, gap
+                    )
                     self.current_line_text = raw_text
                     self.engine.trigger_line(
                         raw_text,
@@ -1242,6 +1365,7 @@ class FloatingLyricsWidget(QWidget):
                     )
             else:
                 self.current_line_text = ""
+                self._current_line_hold_dur = 0.0
                 self.engine.clear_line()
 
             self.update()
@@ -1254,14 +1378,7 @@ class FloatingLyricsWidget(QWidget):
             )
             gap = next_time - current_line.time_sec
             line_elapsed = adjusted - current_line.time_sec
-
-            # Compute true vocal end: use exact word timestamps if present, otherwise generous acoustic model
-            words = current_line.text.strip().split()
-            if self.engine.word_ends:
-                vocal_end = self.engine.word_ends[-1]
-            else:
-                vocal_end = max(3.5, len(words) * 0.55 + 2.0)
-            hold_dur = min(gap * 0.75, vocal_end + 3.0)
+            hold_dur = self._compute_line_hold_dur(current_line, gap)
 
             # Only clear during an extended instrumental interlude (gap >= 8.0s)
             # For standard lyrical phrasing (gap < 8.0s), the line MUST remain visible until the next line starts
@@ -1269,16 +1386,17 @@ class FloatingLyricsWidget(QWidget):
                 if self.engine.curr_text:
                     self.engine.clear_line()
                     self.current_line_text = ""
+                    self._cleared_line_index = line_idx
                     self.update()
                 return
 
-            # Revive active line if currently cleared but clearly still within its display window
-            # (with hysteresis to prevent flicker/re-trigger glitches near the fade-away boundary)
+            # Revive active line ONLY for standard gaps or deliberate scrub/rewind back into vocal window
             if not self.engine.curr_text and (
-                gap < 8.0 or line_elapsed <= hold_dur - 0.5
+                gap < 8.0 or line_elapsed <= hold_dur - 1.0
             ):
                 raw_text = current_line.text.strip()
                 if raw_text:
+                    self._cleared_line_index = -1
                     dur = max(gap, 1.4)
                     lead = max(0.0, line_elapsed)
                     self.current_line_text = raw_text
@@ -1294,7 +1412,8 @@ class FloatingLyricsWidget(QWidget):
                     self.update()
                     return
 
-            self.engine.sync_to_audio(line_elapsed)
+            if self.engine.curr_text:
+                self.engine.sync_to_audio(line_elapsed)
 
     def _fetch_lyrics_thread(
         self,

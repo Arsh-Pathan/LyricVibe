@@ -1,5 +1,44 @@
 # Release Notes
 
+## LyricVibe v1.2.0 — Fade-Away Strobe Fix, Sub-Frame SMTC Sync & 16 New Signature Animations
+
+### Critical Bug Fixes
+- **Fixed the 165Hz Fade-Away Strobe Glitch**:
+  - Replaced mutable `self.engine.word_ends`-dependent hold duration with a pure `_compute_line_hold_dur()` calculation. Previously, clearing a line cleared `word_ends`, which jumped `hold_dur` upward on the next 6ms frame and immediately re-triggered the line in an infinite clear/trigger loop during every fade-away window.
+- **Decoupled Visual Entrance & Audio Sync Clocks**:
+  - Separated `anim_start_perf` (visual entrance, per-char physics, motion blur) from `curr_start_perf` (audio word highlight timing) so `lead_sec` and `sync_to_audio()` drift adjustments never truncate or stutter entrance animations.
+- **Eliminated Per-Character Kerning Snap & Clipping**:
+  - `_draw_per_char` now uses exact kerned prefix widths (cached) and respects `text_color`, preventing horizontal glyph snaps when settling into full-line rendering.
+  - Enabled per-character rendering for alpha/scale-only animations (e.g., `erase_reveal`).
+  - Increased overlay window height from `180px` to `240px` to prevent clipping tall fonts and vertical animations.
+  - Explicitly ended `QPainter` and cleared the translucent buffer whenever visible alpha drops to `<= 0.01`.
+- **Activated Real-Time RGB Chromatic Aberration Rendering**:
+  - Both the overlay and `LivePreview` now render subtle decaying cyan/magenta RGB split passes when `chroma > 0.15`.
+
+### Tighter Audio Synchronization
+- **SMTC Listener (`spotify_listener.ps1`)**:
+  - Polls at **~12.5 Hz (80 ms)** with a **350 ms** WinRT `Await` timeout.
+  - Re-samples `GetPlaybackInfo()` and `GetTimelineProperties()` immediately after any metadata refresh so blocking calls never skew reported timestamps.
+  - Factors `PlaybackRate` into real-time position extrapolation and emits `sampled_at` for IPC delay compensation.
+- **Anchor-Aware Smoothing (`SpotifyClient`)**:
+  - Compensates IPC latency via `sampled_at` and distinguishes unchanged SMTC anchors (gentle jitter trim) from fresh anchors (snappy resync/seek lock).
+- **Frame-Rate Snapshot Pickup (`FloatingLyricsWidget`)**:
+  - `_on_render_tick()` pulls fresh SMTC snapshots directly every 6ms frame instead of waiting on a 250ms timer; `poll_timer` tightened to 80ms with a 3-tick idle debounce.
+
+### 16 Brand-New Animations (88 Total — All 72 Existing Preserved)
+- **Smooth**: `silk_curtain_rise`, `moonlight_halo`
+- **Kinetic**: `chromatic_slam`, `warp_speed_zoom`
+- **Cinematic**: `vinyl_spin_in`, `hologram_flicker`
+- **Per-Character**: `domino_wave`, `typewriter_kinetic`, `gravity_bounce_chars`, `origami_unfold`, `pendulum_drop_chars`
+- **Rare & Experimental**: `cyber_glitch_rgb`, `shockwave_ripple`, `magnetic_converge`, `dna_helix_weave`, `firework_bloom`
+
+### Settings UI Polish
+- Header version pill now dynamically reads `lyricvibe.__version__` (`v1.2.0`).
+- Animation category counts update dynamically across all 88 animations.
+- Fixed `LivePreview` outgoing text font fitting, highlight/text color preservation, `skew_x`, `chroma`, and preset preview animation selection.
+
+---
+
 ## LyricVibe v1.1.1 — Tighter Audio Sync & Fade-Away Rendering Fix
 
 ### Key Fixes & Improvements in v1.1.1

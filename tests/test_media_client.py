@@ -140,3 +140,72 @@ def test_fetch_art_malformed_payload_safety():
             assert client._art_cache.get(cache_key) == ""
 
         client.close()
+
+
+def test_reader_loop_sampled_at_latency_and_anchor_smoothing():
+    import json
+
+    now_wall = time.time()
+    line1 = json.dumps(
+        {
+            "is_playing": True,
+            "track": "Test Track",
+            "artist": "Test Artist",
+            "album": "Test Album",
+            "position": 10.0,
+            "updated_at": now_wall - 10.0,
+            "sampled_at": now_wall - 0.12,
+            "duration": 200.0,
+        }
+    )
+    # Same SMTC anchor with slight +0.02s jitter
+    line2 = json.dumps(
+        {
+            "is_playing": True,
+            "track": "Test Track",
+            "artist": "Test Artist",
+            "album": "Test Album",
+            "position": 10.14,
+            "updated_at": now_wall - 10.0,
+            "sampled_at": now_wall,
+            "duration": 200.0,
+        }
+    )
+    # New SMTC anchor representing a seek to 50.0s
+    line3 = json.dumps(
+        {
+            "is_playing": True,
+            "track": "Test Track",
+            "artist": "Test Artist",
+            "album": "Test Album",
+            "position": 50.0,
+            "updated_at": now_wall,
+            "sampled_at": now_wall,
+            "duration": 200.0,
+        }
+    )
+
+    fake_proc = MagicMock()
+    lines = [f"{line1}\n", f"{line2}\n", f"{line3}\n"]
+
+    def line_gen():
+        yield from lines
+        client._stopped = True
+
+    fake_proc.stdout = line_gen()
+
+    with patch.object(SpotifyClient, "_reader_loop"):
+        client = SpotifyClient()
+        client._stopped = False
+
+    with (
+        patch.object(client, "_spawn_process", return_value=fake_proc),
+        patch.object(client, "_fetch_art"),
+    ):
+        client._reader_loop()
+
+    state = client.get_playback()
+    assert state is not None
+    # Seek to 50.0s should lock immediately onto the fresh anchor
+    assert 49.9 <= client.estimate_progress(state) <= 50.5
+    client.close()

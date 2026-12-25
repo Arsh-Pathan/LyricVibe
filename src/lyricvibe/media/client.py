@@ -194,6 +194,7 @@ class SpotifyClient:
                         position = float(data.get("position", 0.0))
                         duration = float(data.get("duration", 0.0))
                         updated_at = float(data.get("updated_at", 0.0))
+                        sampled_at = float(data.get("sampled_at", 0.0))
 
                         if not track:
                             with self._lock:
@@ -221,9 +222,16 @@ class SpotifyClient:
                             ).start()
 
                         now_mono = time.monotonic()
+                        if sampled_at > 1e8:
+                            ipc_delay = max(0.0, min(time.time() - sampled_at, 0.5))
+                        else:
+                            ipc_delay = 0.0
+                        sample_mono = now_mono - ipc_delay
+
                         with self._lock:
                             prev_state = self._state
                             smoothed_pos = position
+                            local_ts = sample_mono
                             if (
                                 prev_state is not None
                                 and prev_state.track_id == track_id
@@ -231,9 +239,32 @@ class SpotifyClient:
                                 and is_playing
                             ):
                                 predicted_pos = self.estimate_progress(prev_state)
-                                raw_delta = position - predicted_pos
-                                if abs(raw_delta) < 0.08:
-                                    smoothed_pos = predicted_pos + raw_delta * 0.25
+                                target_pos_now = position + ipc_delay
+                                raw_delta = target_pos_now - predicted_pos
+                                if (
+                                    updated_at > 0
+                                    and prev_state.updated_at == updated_at
+                                ):
+                                    # Same SMTC anchor: only trim tiny IPC/clock jitter
+                                    if abs(raw_delta) < 0.08:
+                                        smoothed_pos = predicted_pos + raw_delta * 0.15
+                                        local_ts = now_mono
+                                    else:
+                                        smoothed_pos = position
+                                        local_ts = sample_mono
+                                else:
+                                    # Fresh SMTC anchor (seek, resume, or Spotify resync)
+                                    if abs(raw_delta) < 0.035:
+                                        smoothed_pos = predicted_pos + raw_delta * 0.40
+                                        local_ts = now_mono
+                                    else:
+                                        smoothed_pos = position
+                                        local_ts = sample_mono
+
+                            if duration > 0:
+                                smoothed_pos = min(max(0.0, smoothed_pos), duration)
+                            else:
+                                smoothed_pos = max(0.0, smoothed_pos)
 
                             state = PlaybackState(
                                 is_playing=is_playing,
@@ -241,11 +272,11 @@ class SpotifyClient:
                                 artist_name=artist,
                                 album_name=album,
                                 album_art_url=art_url,
-                                progress_sec=max(0.0, smoothed_pos),
+                                progress_sec=smoothed_pos,
                                 duration_sec=duration,
                                 track_id=track_id,
                                 updated_at=updated_at,
-                                local_received_at=now_mono,
+                                local_received_at=local_ts,
                             )
                             self._state = state
 

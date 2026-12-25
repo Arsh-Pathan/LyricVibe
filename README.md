@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?logo=windows&logoColor=white" alt="Windows" />
   <img src="https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white" alt="Python" />
   <img src="https://img.shields.io/badge/Framerate-165Hz%20Fluid-00C853" alt="165Hz" />
-  <img src="https://img.shields.io/badge/Release-v1.1.1-blue" alt="Release" />
+  <img src="https://img.shields.io/badge/Release-v1.2.0-blue" alt="Release" />
   <img src="https://img.shields.io/badge/License-MIT-green" alt="License" />
 </p>
 
@@ -62,7 +62,7 @@
 - **No Spotify Premium Required**: Intercepts Windows SMTC telemetry directly; works out of the box with Spotify Free and Premium.
 - **Zero Configuration**: No API keys, developer tokens, or Spotify login credentials required.
 - **165Hz Smooth Rendering**: Hardware-accelerated PyQt6 rendering at your monitor's native refresh rate (60–240Hz).
-- **78+ Dynamic & Rare Physics Animations**: Cinematic crossfades, whip pans, bass drops, hyper zooms, supernova bursts, falling matrix cascades, vortex black holes, quantum vaporize, and directional motion blur.
+- **88 Dynamic, Signature & Rare Physics Animations**: Cinematic crossfades, whip pans, bass drops, hyper zooms, chromatic RGB slams, warp speed zooms, cyber glitch RGB, shockwave ripples, domino waves, DNA helix weaves, firework blooms, origami unfolds, vinyl spin-ins, hologram flickers, moonlight halos, supernova bursts, matrix cascades, and directional motion blur.
 - **Obsidian Black & White Customizer**: Minimalist monochrome interface (`#0A0A0C`) with framed header, live preview, and high-contrast typography.
 - **Expanded Highlight Palette & Custom Color Picker**: Rich darker shades (Spotify Green, Deep Emerald, Crimson, Royal Purple, Midnight Indigo, Deep Teal) and neon tones, plus full custom color picker support.
 - **Universal Multi-Script Transliteration**: Automatically converts Hindi (Devanagari), Urdu, Punjabi (Gurmukhi), Bengali, Gujarati, Tamil, and Telugu into natural Roman text.
@@ -74,13 +74,13 @@
 ## Quick Start
 
 ### Windows Setup Installer (Recommended)
-Download `LyricVibe-Setup-v1.1.1.exe` from [Releases](https://github.com/Arsh-Pathan/LyricVibe/releases) and run the setup wizard:
+Download `LyricVibe-Setup-v1.2.0.exe` from [Releases](https://github.com/Arsh-Pathan/LyricVibe/releases) and run the setup wizard:
 - Creates Start Menu and Desktop shortcuts automatically.
 - Optional startup launch with Windows in the background.
 - Clean uninstallation via Windows Settings (Add or Remove Programs).
 
 ### Standalone Portable Executable
-Download `LyricVibe.exe` or `LyricVibe-v1.1.1-Windows.zip` from [Releases](https://github.com/Arsh-Pathan/LyricVibe/releases).
+Download `LyricVibe.exe` or `LyricVibe-v1.2.0-Windows.zip` from [Releases](https://github.com/Arsh-Pathan/LyricVibe/releases).
 Double-click `LyricVibe.exe` to run. No installation or Python required.
 
 ### One-Click Spotify + Overlay Launcher
@@ -119,7 +119,7 @@ Comprehensive guides and architectural specifications are available in the [`doc
 - [**Animation System & Physics**](docs/ANIMATIONS.md) — Breakdown of all 78+ animations, cubic easing curves, motion blur, and neon palettes.
 - [**Controls & Customization**](docs/CONTROLS.md) — Full hotkey index, mouse gestures, timing calibration, and settings guide.
 - [**Building the Executable**](docs/BUILDING.md) — Packaging into a standalone `.exe` using PyInstaller.
-- [**Release Notes**](docs/RELEASE_NOTES.md) — Complete changelog and version history for v1.1.1, v1.1.0, and v1.0.0.
+- [**Release Notes**](docs/RELEASE_NOTES.md) — Complete changelog and version history for v1.2.0, v1.1.1, v1.1.0, and v1.0.0.
 
 ---
 

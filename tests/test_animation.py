@@ -272,7 +272,7 @@ def test_rare_experimental_animations_catalog_and_category():
     # Test pick_animation category routing
     for _ in range(20):
         picked = pick_animation("Test line for rare animations", duration=3.0, category="rare")
-        assert picked in expected_rare
+        assert picked in set(rare_anims)
 
 
 def test_rare_experimental_physics_execution():
@@ -329,3 +329,63 @@ def test_word_to_word_sync_with_intro_silence_line_start_sec():
     engine.curr_start_perf = time.perf_counter() - 0.65
     state = engine.update()
     assert state["highlight_word_idx"] == 0
+
+
+def test_new_v120_animations_count_and_settlement():
+    new_anims = [
+        "cyber_glitch_rgb",
+        "shockwave_ripple",
+        "domino_wave",
+        "typewriter_kinetic",
+        "gravity_bounce_chars",
+        "magnetic_converge",
+        "dna_helix_weave",
+        "firework_bloom",
+        "origami_unfold",
+        "pendulum_drop_chars",
+        "chromatic_slam",
+        "warp_speed_zoom",
+        "vinyl_spin_in",
+        "hologram_flicker",
+        "silk_curtain_rise",
+        "moonlight_halo",
+    ]
+    assert len(ANIMATION_CATALOG) >= 88
+    catalog_names = {name for name, _ in ANIMATION_CATALOG}
+    assert set(new_anims).issubset(catalog_names)
+
+    engine = AnimationEngine()
+    for anim in new_anims:
+        engine.trigger_line("Testing cool animation", duration=3.0, anim_type=anim)
+        # Initial frame
+        s0 = engine.update()
+        assert not math.isnan(s0["curr_alpha"])
+        assert not math.isnan(s0["chroma"])
+
+        # Mid-transition frame
+        engine.anim_start_perf = time.perf_counter() - 0.14
+        smid = engine.update()
+        assert 0.0 <= smid["curr_alpha"] <= 1.0
+
+        # Settled frame (well past entrance)
+        engine.anim_start_perf = time.perf_counter() - 2.0
+        sset = engine.update()
+        assert abs(sset["curr_offset_x"]) < 1e-3
+        assert abs(sset["curr_offset_y"]) < 1e-3
+        assert abs(sset["curr_scale"] - 1.0) < 1e-3
+        assert abs(sset["rotation"]) < 1e-3
+        assert abs(sset["curr_alpha"] - 1.0) < 1e-3
+        assert abs(sset["chroma"]) < 1e-3
+
+
+def test_sync_to_audio_does_not_reset_visual_entrance_clock():
+    engine = AnimationEngine()
+    engine.trigger_line("Decoupled clocks test", duration=4.0, lead_sec=0.8)
+    anim_start_before = engine.anim_start_perf
+
+    # Audio clock started 0.8s ago, while visual entrance starts fresh right now
+    assert engine.anim_start_perf > engine.curr_start_perf + 0.5
+
+    # sync_to_audio shifts curr_start_perf without touching anim_start_perf
+    engine.sync_to_audio(1.6)
+    assert engine.anim_start_perf == anim_start_before

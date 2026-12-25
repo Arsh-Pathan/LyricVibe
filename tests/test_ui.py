@@ -516,6 +516,8 @@ def test_settings_dialog_presets_tab_and_preview():
 def test_settings_dialog_header_version_pill_no_active_pill():
     from PyQt6.QtWidgets import QLabel
 
+    from lyricvibe import __version__
+
     app = QApplication.instance()
     if app is None:
         app = QApplication(sys.argv)
@@ -527,7 +529,7 @@ def test_settings_dialog_header_version_pill_no_active_pill():
 
     assert not any("● Active" in t for t in texts)
     assert not any(t.strip() == "Active" for t in texts)
-    assert any("v1.1.0" in t for t in texts)
+    assert any(f"v{__version__}" in t for t in texts)
 
     dlg.close()
 
@@ -696,3 +698,132 @@ def test_settings_dialog_black_and_white_theme():
     dlg = SettingsDialog(DEFAULT_SETTINGS)
     assert dlg.windowTitle() == "LyricVibe — Settings"
     dlg.close()
+
+
+def test_fade_away_long_gap_does_not_strobe_or_retrigger():
+    """Regression test: long instrumental/outro fade-away must clear ONCE and never strobe."""
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication(sys.argv)
+
+    with patch("lyricvibe.ui.overlay.SpotifyClient"):
+        widget = FloatingLyricsWidget(DEFAULT_SETTINGS)
+        widget.current_track_id = "Artist - Song"
+        widget.lyrics = [
+            LyricLine(10.0, "One two three four five six seven eight"),
+            LyricLine(35.0, "Next line after long instrumental break"),
+        ]
+
+        from lyricvibe.media.client import PlaybackState
+
+        state = PlaybackState(
+            is_playing=True,
+            track_name="Song",
+            artist_name="Artist",
+            album_name="Album",
+            album_art_url="",
+            progress_sec=10.5,
+            duration_sec=200.0,
+            track_id="Artist - Song",
+            updated_at=0.0,
+            local_received_at=0.0,
+        )
+
+        trigger_calls = 0
+        clear_calls = 0
+        orig_trigger = widget.engine.trigger_line
+        orig_clear = widget.engine.clear_line
+
+        def count_trigger(*args, **kwargs):
+            nonlocal trigger_calls
+            trigger_calls += 1
+            return orig_trigger(*args, **kwargs)
+
+        def count_clear(*args, **kwargs):
+            nonlocal clear_calls
+            clear_calls += 1
+            return orig_clear(*args, **kwargs)
+
+        with (
+            patch.object(widget.engine, "trigger_line", side_effect=count_trigger),
+            patch.object(widget.engine, "clear_line", side_effect=count_clear),
+        ):
+            # Trigger line initially at 10.5s
+            with patch.object(widget.spotify, "estimate_progress", return_value=10.5):
+                widget._check_line_update(state)
+            assert trigger_calls == 1
+            assert clear_calls == 0
+
+            # Simulate 60 consecutive frames sweeping from 14.0s to 26.0s across hold_dur
+            for step in range(60):
+                t = 14.0 + step * 0.2
+                with patch.object(widget.spotify, "estimate_progress", return_value=t):
+                    widget._check_line_update(state)
+
+            assert clear_calls == 1, f"Expected 1 clear, got {clear_calls}"
+            assert trigger_calls == 1, f"Line strobed/re-triggered ({trigger_calls} calls)"
+            assert widget.engine.curr_text == ""
+
+            # Deliberate rewind far inside vocal window revives line once
+            with patch.object(widget.spotify, "estimate_progress", return_value=11.0):
+                widget._check_line_update(state)
+            assert trigger_calls == 2
+            assert widget.engine.curr_text == "One two three four five six seven eight"
+
+        widget.render_timer.stop()
+        widget.poll_timer.stop()
+        widget.smooth_timer.stop()
+        if widget.tray_icon:
+            widget.tray_icon.hide()
+        widget.close()
+
+
+def test_overlay_chroma_and_per_char_kerned_rendering():
+    from PyQt6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter
+
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication(sys.argv)
+
+    with patch("lyricvibe.ui.overlay.SpotifyClient"):
+        widget = FloatingLyricsWidget(DEFAULT_SETTINGS)
+
+        # Verify window height increased to avoid clipping dramatic vertical animations
+        assert widget.window_h >= 240
+
+        # Test alpha-only per-char animation (erase_reveal) and chroma animation (cyber_glitch_rgb)
+        for anim in ("erase_reveal", "cyber_glitch_rgb", "chromatic_slam"):
+            widget.engine.trigger_line("Kerned chroma test", duration=3.0, anim_type=anim)
+            state = widget.engine.update()
+            assert state["anim_type"] == anim
+
+        img = QImage(800, 240, QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        painter = QPainter(img)
+        font = QFont("Arial", 24)
+        metrics = QFontMetrics(font)
+        painter.setFont(font)
+
+        widget._draw_per_char(
+            painter=painter,
+            metrics=metrics,
+            text="AV Wa Te",
+            offsets_x=[0.0] * 8,
+            offsets_y=[0.0] * 8,
+            char_alphas=[0.5, 0.7, 1.0, 1.0, 0.8, 0.6, 0.9, 1.0],
+            char_scales=[1.0] * 8,
+            char_rotations=[0.0] * 8,
+            master_alpha=255,
+            hl_enabled=True,
+            hl_color=QColor("#1DB954"),
+            hl_word_idx=1,
+        )
+        painter.end()
+        assert len(widget._char_x_cache) >= 1
+
+        widget.render_timer.stop()
+        widget.poll_timer.stop()
+        widget.smooth_timer.stop()
+        if widget.tray_icon:
+            widget.tray_icon.hide()
+        widget.close()

@@ -62,6 +62,7 @@ from PyQt6.QtWidgets import (
 
 try:
     import lyricvibe.utils.settings as settings_manager
+    from lyricvibe import __version__ as APP_VERSION
     from lyricvibe.core.animation import (
         ANIMATION_CATALOG,
         ANIMATION_CATEGORIES,
@@ -94,6 +95,7 @@ except ImportError:
         set_autostart_enabled,
     )
 
+    APP_VERSION = "1.2.0"
     get_asset_path = lambda p: p
 
 
@@ -538,29 +540,55 @@ class LivePreview(QWidget):
         hl_idx = data.get("highlight_word_idx", -1)
 
         # ── 1. Outgoing Line Cross-Transition (Anti-Overlap: lifts cleanly away) ──
+        import math as _math
+
+        tc = self.settings.get("text_color", "#FFFFFF")
+        try:
+            base_qc = QColor(tc)
+            if not base_qc.isValid():
+                base_qc = QColor(255, 255, 255)
+        except (ValueError, TypeError, AttributeError):
+            base_qc = QColor(255, 255, 255)
+
         if prev_data and prev_data["alpha"] > 0.02:
             p_text = prev_data["text"]
-            p_alpha = int(prev_data["alpha"] * 255)
-            p_w = metrics.horizontalAdvance(p_text)
-            p_baseline = (metrics.ascent() - metrics.descent()) / 2.0
+            p_alpha = max(0, min(255, int(prev_data["alpha"] * 255)))
+            p_size = min(int(self.settings.get("font_size", 42)), 30)
+            p_font = QFont(fam, p_size, weight)
+            p_font.setStyleStrategy(
+                QFont.StyleStrategy.PreferAntialias
+                | QFont.StyleStrategy.NoSubpixelAntialias
+            )
+            p_metrics = QFontMetrics(p_font)
+            while p_metrics.horizontalAdvance(p_text) > (w - 60) and p_size > 15:
+                p_size -= 1
+                p_font.setPointSize(p_size)
+                p_metrics = QFontMetrics(p_font)
+            p.setFont(p_font)
+
+            p_w = p_metrics.horizontalAdvance(p_text)
+            p_start_x = -p_w / 2.0
+            p_baseline = (p_metrics.ascent() - p_metrics.descent()) / 2.0
 
             # Outgoing motion blur streak (subtle upward optical softening)
             if (
                 self.settings.get("motion_blur_enabled", True)
                 and prev_data.get("blur_dy", 0.0) != 0.0
             ):
-                p_blur_dy = max(-4.0, min(0.0, prev_data["blur_dy"]))
+                p_blur_dy = max(-3.5, min(0.0, prev_data["blur_dy"]))
                 blur_int = float(self.settings.get("motion_blur_intensity", 1.4))
                 for step in range(1, 3):
                     frac = step / 2.0
-                    out_blur_a = int(p_alpha * 0.18 * (1.0 - frac * 0.5))
-                    if out_blur_a > 2:
+                    out_blur_a = int(p_alpha * 0.16 * (1.0 - frac * 0.5))
+                    if out_blur_a > 3:
                         p.save()
                         p.translate(
                             cx, cy + prev_data["offset_y"] - p_blur_dy * frac * blur_int
                         )
-                        p.setPen(QColor(255, 255, 255, out_blur_a))
-                        p.drawText(QPointF(-p_w / 2.0, p_baseline), p_text)
+                        p.setPen(
+                            QColor(base_qc.red(), base_qc.green(), base_qc.blue(), out_blur_a)
+                        )
+                        p.drawText(QPointF(p_start_x, p_baseline), p_text)
                         p.restore()
 
             p.save()
@@ -568,9 +596,29 @@ class LivePreview(QWidget):
             p.translate(cx, cy + prev_data["offset_y"])
             if prev_data["scale"] != 1.0:
                 p.scale(prev_data["scale"], prev_data["scale"])
-            p.setPen(QColor(255, 255, 255, p_alpha))
-            p.drawText(QPointF(-p_w / 2.0, p_baseline), p_text)
+
+            p_words = self._get_word_spans(p_text)
+            p_hl_idx = prev_data.get("highlight_word_idx", -1)
+            p_base = QColor(base_qc.red(), base_qc.green(), base_qc.blue(), p_alpha)
+            if not hl_enabled or p_hl_idx < 0 or p_hl_idx >= len(p_words):
+                p.setPen(p_base)
+                p.drawText(QPointF(p_start_x, p_baseline), p_text)
+            else:
+                pw_str, pw_start, pw_end = p_words[p_hl_idx]
+                p_prefix = p_text[:pw_start]
+                if p_prefix:
+                    p.setPen(p_base)
+                    p.drawText(QPointF(p_start_x, p_baseline), p_prefix)
+                pw_x = p_start_x + p_metrics.horizontalAdvance(p_prefix)
+                p.setPen(QColor(hl_color.red(), hl_color.green(), hl_color.blue(), p_alpha))
+                p.drawText(QPointF(pw_x, p_baseline), pw_str)
+                p_suffix = p_text[pw_end:]
+                if p_suffix:
+                    ps_x = p_start_x + p_metrics.horizontalAdvance(p_text[:pw_end])
+                    p.setPen(p_base)
+                    p.drawText(QPointF(ps_x, p_baseline), p_suffix)
             p.restore()
+            p.setFont(font)
 
         # ── 2. Incoming Line ──
         if curr_text and data["curr_alpha"] > 0.02:
@@ -578,6 +626,7 @@ class LivePreview(QWidget):
             total_w = metrics.horizontalAdvance(curr_text)
             start_x = -total_w / 2.0
             baseline_y = (metrics.ascent() - metrics.descent()) / 2.0
+            base_in = QColor(base_qc.red(), base_qc.green(), base_qc.blue(), in_alpha)
 
             # Incoming directional motion blur (subtle optical softness on physical motion only)
             anim_type = data.get("anim_type", "")
@@ -607,7 +656,9 @@ class LivePreview(QWidget):
                             p.rotate(data["rotation"])
                         if data["curr_scale"] != 1.0:
                             p.scale(data["curr_scale"], data["curr_scale"])
-                        p.setPen(QColor(255, 255, 255, step_a))
+                        p.setPen(
+                            QColor(base_qc.red(), base_qc.green(), base_qc.blue(), step_a)
+                        )
                         p.drawText(QPointF(start_x, baseline_y), curr_text)
                         p.restore()
 
@@ -616,8 +667,20 @@ class LivePreview(QWidget):
 
             if data.get("rotation", 0.0) != 0.0:
                 p.rotate(data["rotation"])
+            if data.get("skew_x", 0.0) != 0.0:
+                p.shear(_math.tan(_math.radians(data["skew_x"])), 0)
             if data["curr_scale"] != 1.0:
                 p.scale(data["curr_scale"], data["curr_scale"])
+
+            # RGB chromatic aberration split pass
+            chroma = float(data.get("chroma", 0.0))
+            if chroma > 0.15:
+                c_alpha = max(0, min(140, int(in_alpha * 0.42)))
+                if c_alpha > 4:
+                    p.setPen(QColor(0, 240, 255, c_alpha))
+                    p.drawText(QPointF(start_x - chroma, baseline_y), curr_text)
+                    p.setPen(QColor(255, 48, 112, c_alpha))
+                    p.drawText(QPointF(start_x + chroma, baseline_y), curr_text)
 
             anim_type = data.get("anim_type", "")
             words = self._get_word_spans(curr_text)
@@ -627,24 +690,27 @@ class LivePreview(QWidget):
                 hl_start = words[hl_idx][1]
                 hl_end = words[hl_idx][2]
 
+            char_alphas = data.get("char_alphas", [])
+            char_scales = data.get("char_scales", [])
+            offsets_x = data.get("char_offsets_x", [])
+            offsets_y = data.get("char_offsets_y", [])
+            char_rotations = data.get("char_rotations", [])
+
             if (
                 anim_type in PER_CHAR_ANIMS
-                and data.get("char_alphas")
+                and char_alphas
                 and (
-                    any(oy != 0.0 for oy in data.get("char_offsets_y", []))
-                    or any(ox != 0.0 for ox in data.get("char_offsets_x", []))
-                    or any(rot != 0.0 for rot in data.get("char_rotations", []))
+                    any(oy != 0.0 for oy in offsets_y)
+                    or any(ox != 0.0 for ox in offsets_x)
+                    or any(rot != 0.0 for rot in char_rotations)
+                    or any(ca < 0.99 for ca in char_alphas)
+                    or any(abs(cs - 1.0) > 0.005 for cs in char_scales)
                 )
             ):
-                offsets_x = data.get("char_offsets_x", [])
-                offsets_y = data.get("char_offsets_y", [])
-                char_alphas = data.get("char_alphas", [])
-                char_scales = data.get("char_scales", [])
-                char_rotations = data.get("char_rotations", [])
-
-                char_x_starts = [start_x]
-                for ch in curr_text[:-1]:
-                    char_x_starts.append(char_x_starts[-1] + metrics.horizontalAdvance(ch))
+                char_x_starts = [
+                    start_x + metrics.horizontalAdvance(curr_text[:i])
+                    for i in range(len(curr_text))
+                ]
 
                 for i, ch in enumerate(curr_text):
                     ch_w = metrics.horizontalAdvance(ch)
@@ -653,15 +719,33 @@ class LivePreview(QWidget):
                     ox = offsets_x[i] if i < len(offsets_x) else 0.0
                     oy = offsets_y[i] if i < len(offsets_y) else 0.0
                     cs = char_scales[i] if i < len(char_scales) else 1.0
-                    rot = char_rotations[i] if (char_rotations and i < len(char_rotations)) else 0.0
+                    rot = (
+                        char_rotations[i]
+                        if (char_rotations and i < len(char_rotations))
+                        else 0.0
+                    )
                     final_a = max(0, min(255, int(in_alpha * ca)))
+                    if final_a <= 1:
+                        continue
 
                     if hl_start <= i < hl_end:
                         p.setPen(
-                            QColor(hl_color.red(), hl_color.green(), hl_color.blue(), final_a)
+                            QColor(
+                                hl_color.red(),
+                                hl_color.green(),
+                                hl_color.blue(),
+                                final_a,
+                            )
                         )
                     else:
-                        p.setPen(QColor(255, 255, 255, final_a))
+                        p.setPen(
+                            QColor(
+                                base_qc.red(),
+                                base_qc.green(),
+                                base_qc.blue(),
+                                final_a,
+                            )
+                        )
 
                     if cs != 1.0 or rot != 0.0:
                         p.save()
@@ -675,13 +759,13 @@ class LivePreview(QWidget):
                     else:
                         p.drawText(QPointF(ch_x + ox, baseline_y + oy), ch)
             elif not hl_enabled or hl_idx < 0 or hl_idx >= len(words):
-                p.setPen(QColor(255, 255, 255, in_alpha))
+                p.setPen(base_in)
                 p.drawText(QPointF(start_x, baseline_y), curr_text)
             else:
                 w_str, w_start, w_end = words[hl_idx]
                 prefix = curr_text[:w_start]
                 if prefix:
-                    p.setPen(QColor(255, 255, 255, in_alpha))
+                    p.setPen(base_in)
                     p.drawText(QPointF(start_x, baseline_y), prefix)
 
                 # Draw active word exclusively in highlight color (zero white border bleed)
@@ -694,7 +778,7 @@ class LivePreview(QWidget):
                 suffix = curr_text[w_end:]
                 if suffix:
                     suffix_x = start_x + metrics.horizontalAdvance(curr_text[:w_end])
-                    p.setPen(QColor(255, 255, 255, in_alpha))
+                    p.setPen(base_in)
                     p.drawText(QPointF(suffix_x, baseline_y), suffix)
 
             # Focal underline
@@ -1034,7 +1118,7 @@ class SettingsDialog(QDialog):
 
         h_lay.addStretch()
 
-        ver_pill = QLabel("v1.1.0")
+        ver_pill = QLabel(f"v{APP_VERSION}")
         ver_pill.setStyleSheet(f"""
             color: #FFFFFF;
             background-color: {MD3.SURFACE_CONTAINER_HIGH};
@@ -1156,7 +1240,7 @@ class SettingsDialog(QDialog):
 
         self.combo_test_anim = QComboBox()
         self.combo_test_anim.wheelEvent = lambda event: event.ignore()
-        self.combo_test_anim.addItem("Random 72+ Animations", "")
+        self.combo_test_anim.addItem(f"Random {len(ANIMATION_CATALOG)} Animations", "")
         for name, _ in ANIMATION_CATALOG:
             clean_name = name.replace("_", " ").title()
             self.combo_test_anim.addItem(f"Test: {clean_name}", name)
@@ -1313,13 +1397,28 @@ class SettingsDialog(QDialog):
 
         self.combo_cat_filter = QComboBox()
         self.combo_cat_filter.wheelEvent = lambda event: event.ignore()
-        self.combo_cat_filter.addItem("Category: All (72+)", "all")
-        self.combo_cat_filter.addItem("Category: Smooth (14)", "smooth")
-        self.combo_cat_filter.addItem("Category: Kinetic (18)", "kinetic")
-        self.combo_cat_filter.addItem("Category: Vocal (12)", "vocal")
-        self.combo_cat_filter.addItem("Category: Cinematic (16)", "cinematic")
-        self.combo_cat_filter.addItem("Category: Per-Character (12)", "per_char")
-        self.combo_cat_filter.addItem("Category: Rare & Experimental (6)", "rare")
+        self.combo_cat_filter.addItem(f"Category: All ({len(ANIMATION_CATALOG)})", "all")
+        self.combo_cat_filter.addItem(
+            f"Category: Smooth ({len(ANIMATION_CATEGORIES['smooth'])})", "smooth"
+        )
+        self.combo_cat_filter.addItem(
+            f"Category: Kinetic ({len(ANIMATION_CATEGORIES['kinetic'])})", "kinetic"
+        )
+        self.combo_cat_filter.addItem(
+            f"Category: Vocal ({len(ANIMATION_CATEGORIES['vocal'])})", "vocal"
+        )
+        self.combo_cat_filter.addItem(
+            f"Category: Cinematic ({len(ANIMATION_CATEGORIES['cinematic'])})",
+            "cinematic",
+        )
+        self.combo_cat_filter.addItem(
+            f"Category: Per-Character ({len(ANIMATION_CATEGORIES['per_char'])})",
+            "per_char",
+        )
+        self.combo_cat_filter.addItem(
+            f"Category: Rare & Experimental ({len(ANIMATION_CATEGORIES['rare'])})",
+            "rare",
+        )
 
         self.combo_fx_anim = QComboBox()
         self.combo_fx_anim.wheelEvent = lambda event: event.ignore()
@@ -1521,7 +1620,9 @@ class SettingsDialog(QDialog):
         )
         self.combo_anim_style = QComboBox()
         self.combo_anim_style.wheelEvent = lambda event: event.ignore()
-        self.combo_anim_style.addItem("Dynamic Mix (All 72+ Animations)", "all")
+        self.combo_anim_style.addItem(
+            f"Dynamic Mix (All {len(ANIMATION_CATALOG)} Animations)", "all"
+        )
         self.combo_anim_style.addItem("Silky Smooth Fades & Dissolves", "smooth")
         self.combo_anim_style.addItem("Kinetic & Snappy Motion", "kinetic")
         self.combo_anim_style.addItem("Cinematic & Expressive 3D", "cinematic")
@@ -1544,8 +1645,8 @@ class SettingsDialog(QDialog):
 
         layout.addWidget(fx_card)
 
-        # 72+ Animations Showcase Card
-        anim_card = SectionCard("72+ Dynamic Animations & Smooth Physics")
+        # Animations Showcase Card
+        anim_card = SectionCard(f"{len(ANIMATION_CATALOG)} Dynamic Animations & Smooth Physics")
         anim_info = QLabel(
             "<b>Smooth Fade & Continuous 165Hz Physics:</b><br>"
             "Whisper dissolve, silky crossfades, aurora shimmer, nebula bloom, horizon dawn, "
@@ -2298,13 +2399,13 @@ class SettingsDialog(QDialog):
         """Immediately displays preset styles and animations on all active preview canvases."""
         if hasattr(self, "preset_preview"):
             self.preset_preview.update_settings(preset)
-            self.preset_preview.trigger_animation(preset.get("animation_style", "all"))
+            self.preset_preview.trigger_animation("")
         if hasattr(self, "preview_widget"):
             self.preview_widget.update_settings(preset)
-            self.preview_widget.trigger_animation(preset.get("animation_style", "all"))
+            self.preview_widget.trigger_animation("")
         if hasattr(self, "effects_preview"):
             self.effects_preview.update_settings(preset)
-            self.effects_preview.trigger_animation(preset.get("animation_style", "all"))
+            self.effects_preview.trigger_animation("")
 
     def _apply_preset(self, preset: dict):
         try:

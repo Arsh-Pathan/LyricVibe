@@ -32,10 +32,10 @@ if not exist "dist\LyricVibe.exe" (
 
 %ISCC% "scripts\installer.iss"
 
-if exist "dist\LyricVibe-Setup-v1.1.1.exe" (
+if exist "dist\LyricVibe-Setup-v1.2.0.exe" (
     echo.
     echo ===================================================
-    echo  Installer Built: dist\LyricVibe-Setup-v1.1.1.exe
+    echo  Installer Built: dist\LyricVibe-Setup-v1.2.0.exe
     echo ===================================================
 ) else (
     echo.

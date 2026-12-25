@@ -117,6 +117,23 @@ ANIMATION_CATALOG = [
     ("quantum_vaporize", 8),
     ("lightning_strike_glitch", 8),
     ("matrix_rain_cascade", 10),
+    # ── Next-Gen Signature Animations ──
+    ("cyber_glitch_rgb", 10),
+    ("shockwave_ripple", 12),
+    ("domino_wave", 12),
+    ("typewriter_kinetic", 12),
+    ("gravity_bounce_chars", 12),
+    ("magnetic_converge", 10),
+    ("dna_helix_weave", 10),
+    ("firework_bloom", 10),
+    ("origami_unfold", 12),
+    ("pendulum_drop_chars", 10),
+    ("chromatic_slam", 12),
+    ("warp_speed_zoom", 12),
+    ("vinyl_spin_in", 12),
+    ("hologram_flicker", 10),
+    ("silk_curtain_rise", 14),
+    ("moonlight_halo", 14),
 ]
 
 PER_CHAR_ANIMS = {
@@ -130,6 +147,16 @@ PER_CHAR_ANIMS = {
     "quantum_vaporize",
     "lightning_strike_glitch",
     "matrix_rain_cascade",
+    "cyber_glitch_rgb",
+    "shockwave_ripple",
+    "domino_wave",
+    "typewriter_kinetic",
+    "gravity_bounce_chars",
+    "magnetic_converge",
+    "dna_helix_weave",
+    "firework_bloom",
+    "origami_unfold",
+    "pendulum_drop_chars",
 }
 
 FADE_ANIMS = {
@@ -148,6 +175,8 @@ FADE_ANIMS = {
     "nebula_bloom",
     "horizon_dawn",
     "starlight_glimmer",
+    "silk_curtain_rise",
+    "moonlight_halo",
 }
 
 ANIMATION_CATEGORIES: dict[str, list[str]] = {
@@ -167,6 +196,8 @@ ANIMATION_CATEGORIES: dict[str, list[str]] = {
         "nebula_bloom",
         "horizon_dawn",
         "starlight_glimmer",
+        "silk_curtain_rise",
+        "moonlight_halo",
     ],
     "kinetic": [
         "gravity_drop",
@@ -185,6 +216,8 @@ ANIMATION_CATEGORIES: dict[str, list[str]] = {
         "impact_slam",
         "elastic_twang",
         "quick_flick",
+        "chromatic_slam",
+        "warp_speed_zoom",
     ],
     "vocal": [
         "word_reveal",
@@ -224,6 +257,8 @@ ANIMATION_CATEGORIES: dict[str, list[str]] = {
         "card_flip_3d",
         "isometric_slide",
         "cinema_scope_unfold",
+        "vinyl_spin_in",
+        "hologram_flicker",
     ],
     "per_char": [
         "letter_drop",
@@ -231,6 +266,11 @@ ANIMATION_CATEGORIES: dict[str, list[str]] = {
         "balloon_inflate",
         "erase_reveal",
         "letter_scatter",
+        "domino_wave",
+        "typewriter_kinetic",
+        "gravity_bounce_chars",
+        "origami_unfold",
+        "pendulum_drop_chars",
     ],
     "rare": [
         "supernova_burst",
@@ -239,6 +279,11 @@ ANIMATION_CATEGORIES: dict[str, list[str]] = {
         "quantum_vaporize",
         "lightning_strike_glitch",
         "matrix_rain_cascade",
+        "cyber_glitch_rgb",
+        "shockwave_ripple",
+        "magnetic_converge",
+        "dna_helix_weave",
+        "firework_bloom",
     ],
 }
 
@@ -460,6 +505,8 @@ class AnimationEngine:
         # Current (incoming) line
         self.curr_text = ""
         self.curr_start_perf = 0.0
+        self.anim_start_perf = 0.0
+        self._last_audio_start_perf = 0.0
         self.curr_duration = 3.0
         self.curr_anim_type = "cinematic_crossfade"
         self.anim_style = "all"
@@ -530,6 +577,9 @@ class AnimationEngine:
 
         self.curr_text = new_text
         self.curr_start_perf = now_perf - max(0.0, lead_sec)
+        self._last_audio_start_perf = self.curr_start_perf
+        # Decouple visual entrance clock so lead_sec never truncates entrance animations
+        self.anim_start_perf = now_perf
         self.curr_duration = max(duration, 1.2)
         style_to_use = anim_style or self.anim_style
         self.curr_anim_type = (
@@ -539,9 +589,9 @@ class AnimationEngine:
         )
 
         if self.curr_anim_type in FADE_ANIMS:
-            self.transition_dur = 0.28
+            self.transition_dur = 0.30
         else:
-            self.transition_dur = 0.20
+            self.transition_dur = 0.24
 
         # Word reveal tracking
         self.words = new_text.strip().split()
@@ -582,7 +632,7 @@ class AnimationEngine:
         self._char_burst_angles = [random.uniform(0, 2 * math.pi) for _ in range(n)]
         self._char_burst_speeds = [random.uniform(70.0, 160.0) for _ in range(n)]
         self._char_tumble_angles = [(random.random() - 0.5) * 80.0 for _ in range(n)]
-        self._char_drop_heights = [random.uniform(90.0, 160.0) for _ in range(n)]
+        self._char_drop_heights = [random.uniform(50.0, 82.0) for _ in range(n)]
 
         # Focal underline selection
         self.underline_active = (self.curr_anim_type == "hand_drawn_flourish") or (
@@ -638,10 +688,18 @@ class AnimationEngine:
             self.curr_start_perf = expected_start
         elif abs(drift) > 0.01:
             self.curr_start_perf += drift * 0.35
+        self._last_audio_start_perf = self.curr_start_perf
 
     def update(self) -> dict:
         now_perf = time.perf_counter()
-        elapsed_in = max(0.0, now_perf - self.curr_start_perf)
+        # If curr_start_perf was mutated directly (e.g. scrubbing/tests), mirror shift onto anim clock
+        if abs(self.curr_start_perf - self._last_audio_start_perf) > 1e-6:
+            shift = self.curr_start_perf - self._last_audio_start_perf
+            self.anim_start_perf += shift
+            self._last_audio_start_perf = self.curr_start_perf
+
+        elapsed_in = max(0.0, now_perf - self.anim_start_perf)
+        elapsed_audio = max(0.0, now_perf - self.curr_start_perf)
 
         t_in = (
             min(elapsed_in / self.transition_dur, 1.0)
@@ -724,6 +782,14 @@ class AnimationEngine:
         elif anim == "starlight_glimmer":
             alpha = ease_out_cubic
             scale = 0.99 + 0.01 * math.sin(t_in * math.pi * 1.5)
+        elif anim == "silk_curtain_rise":
+            alpha = ease_in_out
+            offset_y = (1.0 - ease_out_quart) * 14.0
+            scale = 0.985 + 0.015 * ease_out_cubic
+        elif anim == "moonlight_halo":
+            alpha = math.sin(t_in * math.pi * 0.5)
+            scale = 1.03 - 0.03 * ease_out_quart
+            offset_y = (1.0 - ease_out_quart) * -4.0
 
         # ── 12-22. Kinetic & Snappy Motion ──
         elif anim == "gravity_drop":
@@ -831,6 +897,27 @@ class AnimationEngine:
                 scale = 0.85 + 0.18 * (t_in / 0.65)
             else:
                 scale = 1.03 - 0.03 * ((t_in - 0.65) / 0.35)
+        elif anim == "chromatic_slam":
+            alpha = 0.75 + 0.25 * ease_out_quart
+            if t_in < 0.38:
+                p_slam = t_in / 0.38
+                scale = 1.18 - 0.18 * p_slam
+                offset_y = -14.0 * (1.0 - p_slam)
+            else:
+                settle = (t_in - 0.38) / 0.62
+                scale = 1.0 + 0.025 * math.exp(-7.0 * settle) * math.sin(14.0 * settle)
+                offset_y = 0.0
+            chroma = 4.0 * (1.0 - ease_out_quart) if t_in < 1.0 else 0.0
+        elif anim == "warp_speed_zoom":
+            alpha = ease_out_quart
+            if t_in < 0.55:
+                p_w = t_in / 0.55
+                scale = 0.78 + 0.26 * (1.0 - math.pow(1.0 - p_w, 3))
+            else:
+                p_w = (t_in - 0.55) / 0.45
+                scale = 1.04 - 0.04 * p_w
+            skew_x = (1.0 - ease_out_quart) * -4.0 if t_in < 1.0 else 0.0
+            chroma = 3.2 * (1.0 - ease_out_cubic) if t_in < 1.0 else 0.0
 
         # ── 23-32. Vocal & Flow ──
         elif anim == "word_reveal":
@@ -957,6 +1044,27 @@ class AnimationEngine:
             scale = 0.96 + 0.04 * ease_out_quart
             offset_x = (1.0 - ease_out_quart) * 10.0
             skew_x = (1.0 - ease_out_quart) * 2.0
+            chroma = 2.6 * (1.0 - ease_out_quart) if t_in < 1.0 else 0.0
+        elif anim == "vinyl_spin_in":
+            alpha = ease_out_cubic
+            inv = 1.0 - ease_out_quart
+            rotation = inv * -6.0
+            scale = 0.88 + 0.12 * ease_out_quart
+            offset_y = inv * 10.0
+        elif anim == "hologram_flicker":
+            if t_in < 0.14:
+                alpha = 0.35 + 0.55 * (t_in / 0.14)
+            elif t_in < 0.24:
+                alpha = 0.48
+            elif t_in < 0.36:
+                alpha = 0.95
+            elif t_in < 0.46:
+                alpha = 0.65
+            else:
+                alpha = 1.0
+            offset_y = (1.0 - ease_out_quart) * 8.0
+            skew_x = math.sin(t_in * 28.0) * 2.2 * (1.0 - t_in) if t_in < 1.0 else 0.0
+            chroma = 2.8 * (1.0 - ease_out_cubic) if t_in < 1.0 else 0.0
         elif anim == "card_flip_3d":
             alpha = ease_out_cubic
             scale = 0.92 + 0.08 * ease_out_cubic
@@ -1003,7 +1111,7 @@ class AnimationEngine:
                 self._prev_blur_oy = offset_y
                 self._prev_blur_perf = now_perf
 
-            dt = max(0.003, now_perf - self._prev_blur_perf)
+            dt = max(0.004, min(0.05, now_perf - self._prev_blur_perf))
             inst_vx = (offset_x - self._prev_blur_ox) / dt
             inst_vy = (offset_y - self._prev_blur_oy) / dt
             self._prev_blur_ox = offset_x
@@ -1047,24 +1155,24 @@ class AnimationEngine:
             else:
                 self.prev_text = ""
 
-        # ── Glitch-Free Active Word Highlight Timing ──
+        # ── Glitch-Free Active Word Highlight Timing (Uses Audio Clock) ──
         num_words = len(self.words)
         self.highlight_word_idx = -1
         self.highlight_word_progress = 0.0
         if num_words > 0 and len(self.word_starts) == num_words:
-            if elapsed_in < self.word_starts[0]:
-                if self.word_starts[0] <= 0.12 or elapsed_in >= max(
+            if elapsed_audio < self.word_starts[0]:
+                if self.word_starts[0] <= 0.12 or elapsed_audio >= max(
                     0.0, self.word_starts[0] - 0.08
                 ):
                     self.highlight_word_idx = 0
                     denom = max(0.04, self.word_ends[0] - self.word_starts[0])
                     self.highlight_word_progress = min(
-                        1.0, max(0.0, elapsed_in / denom)
+                        1.0, max(0.0, elapsed_audio / denom)
                     )
                 else:
                     self.highlight_word_idx = -1
                     self.highlight_word_progress = 0.0
-            elif elapsed_in >= self.word_ends[-1]:
+            elif elapsed_audio >= self.word_ends[-1]:
                 self.highlight_word_idx = num_words - 1
                 self.highlight_word_progress = 1.0
             else:
@@ -1075,11 +1183,11 @@ class AnimationEngine:
                     next_start = (
                         self.word_starts[i + 1] if (i + 1 < num_words) else w_end
                     )
-                    if w_start <= elapsed_in < next_start:
+                    if w_start <= elapsed_audio < next_start:
                         self.highlight_word_idx = i
                         denom = max(0.04, w_end - w_start)
                         self.highlight_word_progress = min(
-                            1.0, max(0.0, (elapsed_in - w_start) / denom)
+                            1.0, max(0.0, (elapsed_audio - w_start) / denom)
                         )
                         found = True
                         break
@@ -1090,11 +1198,13 @@ class AnimationEngine:
             for i in range(num_words):
                 w_start = self.word_starts[i]
                 w_end = self.word_ends[i]
-                if elapsed_in < w_start:
+                if elapsed_audio < w_start:
                     self.word_alphas[i] = 0.40
                 else:
                     dur = max(0.08, w_end - w_start)
-                    progress = min(1.0, (elapsed_in - w_start) / max(dur * 0.7, 0.08))
+                    progress = min(
+                        1.0, (elapsed_audio - w_start) / max(dur * 0.7, 0.08)
+                    )
                     self.word_alphas[i] = 0.40 + 0.60 * (
                         1.0 - math.pow(1.0 - progress, 2)
                     )
@@ -1256,6 +1366,223 @@ class AnimationEngine:
                         self.char_alphas[i] = min(1.0, 0.35 + 0.65 * t_norm)
                     self.char_rotations[i] = 0.0
                     self.char_scales[i] = 1.0
+
+            elif anim == "cyber_glitch_rgb":
+                t_all = min(elapsed_in / 0.34, 1.0)
+                chroma = 3.8 * (1.0 - math.pow(t_all, 0.7)) if t_all < 1.0 else 0.0
+                for i in range(n_chars):
+                    if t_all >= 1.0:
+                        self.char_offsets_x[i] = 0.0
+                        self.char_offsets_y[i] = 0.0
+                        self.char_alphas[i] = 1.0
+                        self.char_scales[i] = 1.0
+                        self.char_rotations[i] = 0.0
+                    else:
+                        decay = math.pow(1.0 - t_all, 2)
+                        step_flick = math.sin(i * 17.3 + int(elapsed_in * 42.0) * 3.1)
+                        self.char_offsets_x[i] = step_flick * 18.0 * decay
+                        self.char_offsets_y[i] = (
+                            math.cos(i * 9.7 + elapsed_in * 30.0) * 5.0 * decay
+                        )
+                        self.char_alphas[i] = (
+                            1.0
+                            if (t_all > 0.55 or (i + int(elapsed_in * 30.0)) % 3 != 0)
+                            else 0.45
+                        )
+                        self.char_scales[i] = 1.0 + 0.06 * decay
+                        self.char_rotations[i] = 0.0
+
+            elif anim == "shockwave_ripple":
+                mid = (n_chars - 1) / 2.0
+                t_all = min(elapsed_in / 0.40, 1.0)
+                chroma = 2.8 * (1.0 - t_all) if t_all < 1.0 else 0.0
+                for i in range(n_chars):
+                    dist_norm = abs(i - mid) / max(mid, 1.0)
+                    lt = elapsed_in - dist_norm * 0.14
+                    if lt <= 0:
+                        self.char_offsets_x[i] = 0.0
+                        self.char_offsets_y[i] = 10.0
+                        self.char_alphas[i] = 0.30
+                        self.char_scales[i] = 0.88
+                        self.char_rotations[i] = 0.0
+                    else:
+                        t_norm = min(lt / 0.24, 1.0)
+                        if t_norm >= 1.0:
+                            self.char_offsets_x[i] = 0.0
+                            self.char_offsets_y[i] = 0.0
+                            self.char_alphas[i] = 1.0
+                            self.char_scales[i] = 1.0
+                            self.char_rotations[i] = 0.0
+                        else:
+                            wave = math.sin(t_norm * math.pi * 2.0) * math.exp(
+                                -4.5 * t_norm
+                            )
+                            self.char_offsets_x[i] = 0.0
+                            self.char_offsets_y[i] = -18.0 * wave
+                            self.char_alphas[i] = min(1.0, 0.35 + 0.65 * t_norm)
+                            self.char_scales[i] = 1.0 + 0.14 * wave
+                            self.char_rotations[i] = 0.0
+
+            elif anim == "domino_wave":
+                step_d = min(0.028, 0.36 / max(n_chars, 1))
+                for i in range(n_chars):
+                    lt = elapsed_in - (i * step_d)
+                    if lt <= 0:
+                        self.char_offsets_x[i] = 10.0
+                        self.char_offsets_y[i] = 12.0
+                        self.char_rotations[i] = -28.0
+                        self.char_alphas[i] = 0.25
+                        self.char_scales[i] = 0.90
+                    else:
+                        t_norm = min(lt / 0.22, 1.0)
+                        ease = 1.0 - math.pow(1.0 - t_norm, 3)
+                        inv = 1.0 - ease
+                        self.char_offsets_x[i] = 10.0 * inv
+                        self.char_offsets_y[i] = 12.0 * inv
+                        self.char_rotations[i] = -28.0 * inv
+                        self.char_alphas[i] = min(1.0, 0.25 + 0.75 * ease)
+                        self.char_scales[i] = 0.90 + 0.10 * ease
+
+            elif anim == "typewriter_kinetic":
+                step_d = min(0.032, 0.45 / max(n_chars, 1))
+                for i in range(n_chars):
+                    lt = elapsed_in - (i * step_d)
+                    if lt < 0:
+                        self.char_offsets_x[i] = 0.0
+                        self.char_offsets_y[i] = -6.0
+                        self.char_alphas[i] = 0.0
+                        self.char_scales[i] = 1.25
+                        self.char_rotations[i] = 0.0
+                    else:
+                        t_norm = min(lt / 0.14, 1.0)
+                        ease = 1.0 - math.pow(1.0 - t_norm, 3)
+                        self.char_offsets_x[i] = 0.0
+                        self.char_offsets_y[i] = -6.0 * (1.0 - ease)
+                        self.char_alphas[i] = min(1.0, lt / 0.05)
+                        self.char_scales[i] = 1.25 - 0.25 * ease
+                        self.char_rotations[i] = 0.0
+
+            elif anim == "gravity_bounce_chars":
+                step_d = min(0.025, 0.30 / max(n_chars, 1))
+                for i in range(n_chars):
+                    lt = elapsed_in - (i * step_d)
+                    if lt <= 0:
+                        self.char_offsets_x[i] = 0.0
+                        self.char_offsets_y[i] = -58.0
+                        self.char_alphas[i] = 0.0
+                        self.char_scales[i] = 0.92
+                        self.char_rotations[i] = 0.0
+                    else:
+                        t_norm = min(lt / 0.34, 1.0)
+                        if t_norm >= 1.0:
+                            self.char_offsets_y[i] = 0.0
+                            self.char_scales[i] = 1.0
+                            self.char_alphas[i] = 1.0
+                        else:
+                            bounce = (
+                                -58.0
+                                * math.exp(-5.5 * t_norm)
+                                * abs(math.cos(t_norm * math.pi * 2.5))
+                            )
+                            self.char_offsets_y[i] = bounce
+                            self.char_scales[i] = 0.92 + 0.08 * min(1.0, t_norm * 2.0)
+                            self.char_alphas[i] = min(1.0, 0.35 + 0.65 * (lt / 0.08))
+                        self.char_offsets_x[i] = 0.0
+                        self.char_rotations[i] = 0.0
+
+            elif anim == "magnetic_converge":
+                mid = (n_chars - 1) / 2.0
+                t_norm = min(elapsed_in / 0.32, 1.0)
+                ease = 1.0 - math.pow(1.0 - t_norm, 3)
+                inv = 1.0 - ease
+                for i in range(n_chars):
+                    side = -1.0 if i < mid else (1.0 if i > mid else 0.0)
+                    spread = abs(i - mid) * 3.5 + 16.0
+                    self.char_offsets_x[i] = side * min(spread, 65.0) * inv
+                    self.char_offsets_y[i] = (
+                        math.sin(i * 1.3) * 14.0 * inv
+                    )
+                    self.char_rotations[i] = side * 12.0 * inv
+                    self.char_scales[i] = 0.86 + 0.14 * ease
+                    self.char_alphas[i] = min(1.0, 0.25 + 0.75 * ease)
+
+            elif anim == "dna_helix_weave":
+                t_norm = min(elapsed_in / 0.38, 1.0)
+                ease = 1.0 - math.pow(1.0 - t_norm, 3)
+                inv = 1.0 - ease
+                for i in range(n_chars):
+                    phase = i * 0.65 + elapsed_in * 9.0
+                    sign = 1.0 if (i % 2 == 0) else -1.0
+                    self.char_offsets_x[i] = math.cos(phase) * 8.0 * inv
+                    self.char_offsets_y[i] = sign * math.sin(phase) * 28.0 * inv
+                    self.char_rotations[i] = sign * 18.0 * inv
+                    self.char_scales[i] = 0.90 + 0.10 * ease
+                    self.char_alphas[i] = min(1.0, 0.30 + 0.70 * ease)
+
+            elif anim == "firework_bloom":
+                t_norm = min(elapsed_in / 0.36, 1.0)
+                ease = 1.0 - math.pow(1.0 - t_norm, 3)
+                inv = 1.0 - ease
+                for i in range(n_chars):
+                    ang = self._char_burst_angles[i]
+                    spd = min(self._char_burst_speeds[i] * 0.55, 72.0)
+                    # Arc outward then converge crisply onto baseline
+                    self.char_offsets_x[i] = math.cos(ang) * spd * inv
+                    self.char_offsets_y[i] = math.sin(ang) * spd * 0.72 * inv
+                    self.char_rotations[i] = (
+                        self._char_tumble_angles[i] * 0.5 * inv
+                    )
+                    self.char_scales[i] = 0.65 + 0.35 * ease + (
+                        0.12 * math.sin(t_norm * math.pi) if t_norm < 1.0 else 0.0
+                    )
+                    self.char_alphas[i] = min(1.0, 0.20 + 0.80 * (elapsed_in / 0.14))
+
+            elif anim == "origami_unfold":
+                mid = (n_chars - 1) / 2.0
+                for i in range(n_chars):
+                    dist = abs(i - mid) / max(mid, 1.0)
+                    lt = elapsed_in - dist * 0.12
+                    if lt <= 0:
+                        self.char_offsets_x[i] = 0.0
+                        self.char_offsets_y[i] = -8.0
+                        self.char_rotations[i] = -14.0 if i < mid else 14.0
+                        self.char_scales[i] = 0.55
+                        self.char_alphas[i] = 0.0
+                    else:
+                        t_norm = min(lt / 0.22, 1.0)
+                        ease = 1.0 - math.pow(1.0 - t_norm, 3)
+                        inv = 1.0 - ease
+                        self.char_offsets_x[i] = 0.0
+                        self.char_offsets_y[i] = -8.0 * inv
+                        self.char_rotations[i] = (-14.0 if i < mid else 14.0) * inv
+                        self.char_scales[i] = 0.55 + 0.45 * ease
+                        self.char_alphas[i] = min(1.0, 0.25 + 0.75 * ease)
+
+            elif anim == "pendulum_drop_chars":
+                step_d = min(0.024, 0.28 / max(n_chars, 1))
+                for i in range(n_chars):
+                    lt = elapsed_in - (i * step_d)
+                    if lt <= 0:
+                        self.char_offsets_x[i] = 0.0
+                        self.char_offsets_y[i] = -24.0
+                        self.char_rotations[i] = 24.0 if i % 2 == 0 else -24.0
+                        self.char_alphas[i] = 0.0
+                        self.char_scales[i] = 0.94
+                    else:
+                        t_norm = min(lt / 0.32, 1.0)
+                        if t_norm >= 1.0:
+                            self.char_offsets_y[i] = 0.0
+                            self.char_rotations[i] = 0.0
+                            self.char_alphas[i] = 1.0
+                            self.char_scales[i] = 1.0
+                        else:
+                            swing = math.exp(-5.0 * t_norm) * math.cos(10.0 * t_norm)
+                            sign = 1.0 if i % 2 == 0 else -1.0
+                            self.char_offsets_y[i] = -24.0 * math.pow(1.0 - t_norm, 2)
+                            self.char_rotations[i] = sign * 24.0 * swing
+                            self.char_alphas[i] = min(1.0, 0.30 + 0.70 * (lt / 0.09))
+                            self.char_scales[i] = 0.94 + 0.06 * min(1.0, t_norm * 1.5)
+                        self.char_offsets_x[i] = 0.0
 
         # ── Focal Hand-Drawn Underline Progress ──
         if self.underline_active:
